@@ -1,0 +1,15 @@
+{
+  "_comment": "Example MCP registration. Copy the 'psd-ae-parity' entry into ~/.workbuddy/mcp.json (merge into existing mcpServers, do not overwrite other servers). This file is NOT the live config.",
+  "_enable_ae_only_if_needed": "Set PSP_MCP_ALLOW_AE=1 to permit psd_ae_run with allow_ae=true. Default 0 keeps all AE launches blocked; inspect/verify/manifest/status work without After Effects.",
+  "mcpServers": {
+    "psd-ae-parity": {
+      "command": "python",
+      "args": ["-m", "psd_ae_parity.mcp_server"],
+      "cwd": "D:/AE PS 工具",
+      "env": {
+        "PSP_MCP_ALLOW_AE": "0",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  }
+}

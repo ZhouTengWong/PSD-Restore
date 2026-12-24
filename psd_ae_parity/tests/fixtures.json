@@ -1,0 +1,133 @@
+{
+  "schema": "psp_l0_golden_fixtures/1.0",
+  "source_root": "All 'source' paths are relative to AE_ROOT = <repo>/output/ae_parity (derived in test_smoke.py from Path(__file__).resolve().parents[2]). A field path is written as '<json>::<dotted.key>', with [index] for arrays. Every number below is copied from an existing artifact; none is estimated.",
+  "inputs": {
+    "psd": {
+      "biaodian": "output/test_inputs/primary.psd",
+      "junei": "output/test_inputs/secondary.psd"
+    },
+    "ae_root_relative": {
+      "truth_junei": "10_oos_junei/00_baseline/reference_composite.png",
+      "frame_v5": "10_oos_junei/02_ae/renders/junei_geometry_v5_frame0.tif",
+      "frame_baseline": "10_oos_junei/02_ae/renders/junei_baseline_frame0.tif",
+      "truth_primary": "00_baseline/probe_reference.png",
+      "frame_primary": "02_ae/renders/v19a_frame0.tif",
+      "ae_tsv": "10_oos_junei/03_report/ae_masks_junei.tsv",
+      "geometry_boundary": "10_oos_junei/04_compensate/geometry_boundary.json",
+      "geometry_v5_result": "10_oos_junei/03_report/geometry_v5_result.json",
+      "summary_oos": "10_oos_junei/summary_oos.json",
+      "summary_corpus": "12_corpus_oos/summary_corpus.json",
+      "corpus_psd_glob": "12_corpus_oos/psd/**/*.psd",
+      "verify_v5": "13_toolchain_runs/verify_v5.json",
+      "artifacts_manifest": "13_toolchain_runs/artifacts_manifest.json",
+      "structure_primary": "01_probe/structure.json",
+      "manifest_root": "manifest.json",
+      "manifest_oos": "10_oos_junei/manifest.json"
+    }
+  },
+  "golden": {
+    "parity_v5": {
+      "mae": 0.3106,
+      "ssim_lum_global": 0.9915,
+      "le8_pct": 99.0367,
+      "gt48_pct": 0.142,
+      "degraded_px": 0,
+      "improved_px": 2240,
+      "source": {
+        "mae": "10_oos_junei/summary_oos.json::final_deliverable.metrics.mae ; cross-check 13_toolchain_runs/verify_v5.json::parity.global.mae",
+        "ssim_lum_global": "10_oos_junei/summary_oos.json::final_deliverable.metrics.ssim_lum_global ; cross-check 13_toolchain_runs/verify_v5.json::parity.global.ssim_lum_global",
+        "le8_pct": "10_oos_junei/summary_oos.json::final_deliverable.metrics.le8_pct ; cross-check 13_toolchain_runs/verify_v5.json::parity.global.tolerance_mean_channel_pct.le8",
+        "gt48_pct": "10_oos_junei/summary_oos.json::final_deliverable.metrics.gt48_pct ; cross-check 13_toolchain_runs/verify_v5.json::parity.global.gt48_pct_max_channel",
+        "degraded_px": "10_oos_junei/summary_oos.json::final_deliverable.metrics.degraded_px ; cross-check 13_toolchain_runs/verify_v5.json::zero_regression.mean_channel.degraded_px",
+        "improved_px": "10_oos_junei/summary_oos.json::final_deliverable.metrics.improved_px ; cross-check 13_toolchain_runs/verify_v5.json::zero_regression.mean_channel.improved_px"
+      }
+    },
+    "psd": {
+      "biaodian": {
+        "descendants": 660,
+        "canvas": [
+          3840,
+          2160
+        ],
+        "bytes": 485520810
+      },
+      "junei": {
+        "descendants": 465,
+        "canvas": [
+          2560,
+          1440
+        ],
+        "bytes": 329621028
+      },
+      "source": {
+        "biaodian.descendants": "01_probe/structure.json::summary.total_layers ; cross-check 01_probe/probe_targets.json::summary.total_layers and 13_toolchain_runs/20261130_112701_c8a1e4c2/probe/descriptor_full.json::structure.total_layers",
+        "biaodian.canvas": "01_probe/structure.json::summary.canvas ; cross-check manifest.json::sources[0].canvas",
+        "biaodian.bytes": "manifest.json::sources[0].bytes ; cross-check 13_toolchain_runs/20261130_112701_c8a1e4c2/probe/descriptor_full.json::bytes",
+        "junei.descendants": "10_oos_junei/summary_oos.json::psd_structure.total_layers ; cross-check 13_toolchain_runs/20261130_112658_4b58039b/probe/descriptor_full.json::structure.total_layers",
+        "junei.canvas": "10_oos_junei/summary_oos.json::psd_structure.canvas ; cross-check 10_oos_junei/manifest.json::source.canvas",
+        "junei.bytes": "10_oos_junei/manifest.json::source.bytes ; cross-check 13_toolchain_runs/20261130_112658_4b58039b/probe/descriptor_full.json::bytes"
+      }
+    },
+    "corpus": {
+      "rule_hit_counts": {
+        "R1": 0,
+        "R2": 0,
+        "R3": 1,
+        "R4": 2,
+        "R5": 0,
+        "R6": 1
+      },
+      "false_trigger_count": 0,
+      "expected_positive_files": {
+        "R1": [],
+        "R2": [],
+        "R3": [
+          "photoshop/adjustments/rgb8/gradient-map.psd"
+        ],
+        "R4": [
+          "photoshop/effects/satin-default.psd",
+          "photoshop/effects/combo-bevel-satin-glows-stroke.psd"
+        ],
+        "R5": [],
+        "R6": [
+          "photoshop/adjustments/rgb8/clipped-hue-sat-blend-color.psd"
+        ]
+      },
+      "source": {
+        "rule_hit_counts.R1": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R1_visible_fill_opacity_0.files_with_hits",
+        "rule_hit_counts.R2": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R2_pattern_overlay.files_with_hits",
+        "rule_hit_counts.R3": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R3_gradient_map.files_with_hits",
+        "rule_hit_counts.R4": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R4_inner_shadow_or_satin.files_with_hits",
+        "rule_hit_counts.R5": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R5_group_pixel_mask.files_with_hits",
+        "rule_hit_counts.R6": "12_corpus_oos/summary_corpus.json::rule_firings.rules.R6_clipping.files_with_hits",
+        "false_trigger_count": "12_corpus_oos/summary_corpus.json::rule_firings.false_trigger_count_all_rules (also rule_firings.zero_false_trigger.count)",
+        "expected_positive_files": "12_corpus_oos/summary_corpus.json::rule_firings.rules.<key>.expected_positive_files",
+        "R7_note": "12_corpus_oos/summary_corpus.json::rule_firings.rules has NO R7 entry, so R7 has no EXPECTED_POSITIVE file: every corpus fixture is a negative sample for R7 (empty expected set, not an invented number)."
+      }
+    },
+    "geometry": {
+      "applicable": 1,
+      "with_geometry_carrier": 2,
+      "derived_x_upper_bound": 1370.0,
+      "unmatched": 0,
+      "source": {
+        "applicable": "10_oos_junei/04_compensate/geometry_boundary.json::meta.applicable",
+        "with_geometry_carrier": "10_oos_junei/04_compensate/geometry_boundary.json::meta.with_geometry_carrier",
+        "derived_x_upper_bound": "10_oos_junei/03_report/geometry_v5_result.json::geometry_plan.V.derived_x_upper_bound",
+        "unmatched": "10_oos_junei/03_report/geometry_v5_result.json::geometry_plan.unmatched_px (also geometry_plan.V.holes_px and visible_outside_V_px)"
+      }
+    },
+    "manifest": {
+      "total_aep": 54,
+      "recommended": 2,
+      "rejected": 15,
+      "sha256_failures": 0,
+      "source": {
+        "total_aep": "13_toolchain_runs/artifacts_manifest.json::summary.total_aep",
+        "recommended": "13_toolchain_runs/artifacts_manifest.json::summary.by_status.recommended",
+        "rejected": "13_toolchain_runs/artifacts_manifest.json::summary.by_status.rejected",
+        "sha256_failures": "13_toolchain_runs/artifacts_manifest.json::summary.sha256_failures (length of empty list)"
+      }
+    }
+  }
+}

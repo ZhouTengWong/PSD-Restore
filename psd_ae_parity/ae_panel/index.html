@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PSD 还原</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <main aria-label="PSD 转换">
+    <details id="advanced">
+      <summary title="更改转换方式"><strong>PSD 转换</strong><span id="modeLabel">V3 还原</span></summary>
+      <div class="detail-body">
+        <label><input type="radio" name="mode" id="modeEnhance" value="enhance" checked> V3 还原</label>
+        <label id="prepareABRow" title="转换完成后自动对照。提前生成首帧可避免对照时再启动后台 AE。"><input type="checkbox" id="prepareAB" checked> 提前生成 A/B 对照</label>
+        <label><input type="radio" name="mode" id="modeRebuild" value="rebuild" aria-describedby="modeRebuildHint"> PNG 分层导入</label>
+        <div id="modeRebuildHint" class="hint">保留分层，像素图层使用 PNG。</div>
+        <label><input type="radio" name="mode" id="modeNative" value="native"> AE 原生导入并修边</label>
+      </div>
+    </details>
+    <button type="button" id="drop">
+      <svg class="document" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5h9l5 5v14H5zM14 3v5h5M8.5 14h7M12 10.5v7"/></svg>
+      <span class="drop-copy">
+        <span id="file" class="file-name"></span>
+        <span class="drop-hint">拖入或选择 PSD</span>
+      </span>
+    </button>
+    <input type="file" id="picker" accept=".psd" hidden>
+    <fieldset id="buildSizeOpts">
+      <legend>子合成尺寸</legend>
+      <div class="choices">
+        <label><input type="radio" name="buildSizeMode" id="buildSizeOriginal" value="original" checked><span>原尺寸</span></label>
+        <label><input type="radio" name="buildSizeMode" id="buildSizeFit" value="fit"><span>按内容自适应</span></label>
+      </div>
+      <div id="fitPaddingRow" hidden>
+        <label>四边留白 <input type="number" id="fitPadding" min="0" max="10000" step="1" value="50" required disabled> px</label>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button type="button" id="go" class="primary" disabled>开始转换</button>
+      <button type="button" id="importAep" disabled>导入工程</button>
+    </div>
+    <div class="meter" id="working" hidden></div>
+    <div class="status" role="status">
+      <div id="progress"></div>
+      <div id="structure" class="hint"></div>
+      <div id="next" class="hint"></div>
+    </div>
+    <div id="resultActions" class="actions" hidden>
+      <button type="button" id="compare" aria-expanded="false" aria-controls="comparison" title="对照转换工程的首帧" hidden><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M7 3H2v12h5M11 3h5v12h-5M9 1v16"/><path fill="currentColor" stroke="none" d="M11 5h3v8h-3z"/></svg>对照 PSD</button>
+      <button type="button" id="openReport" hidden>转换报告</button>
+      <button type="button" id="openLog" hidden>错误日志</button>
+    </div>
+    <details id="activeFit" class="tool" open>
+      <summary>当前合成自适应</summary>
+      <div class="detail-body">
+        <div class="fit-row">
+          <label>四边留白 <input type="number" id="activeFitPadding" min="0" max="10000" step="1" value="0" required> px</label>
+          <button type="button" id="fitActive" title="保持父级中的位置">自适应尺寸</button>
+        </div>
+        <div id="activeFitResult" class="hint" role="status"></div>
+      </div>
+    </details>
+    <section id="comparison" aria-label="PSD 与转换工程首帧对照" hidden>
+      <div class="compare-head"><strong>首帧对照</strong>
+        <button id="closeCompare" class="icon" title="收起对照" aria-label="收起对照"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
+      </div>
+      <div class="meter" id="compareBusy" hidden></div>
+      <div id="compareState" role="status"></div>
+      <div id="compareView" hidden>
+        <div class="compare-nav">
+          <div class="switch">
+            <button id="showDiff" aria-pressed="true">差异</button>
+            <button id="showPSD" aria-pressed="false">PSD</button>
+            <button id="showAE" aria-pressed="false">AE</button>
+          </div>
+          <button id="whole" hidden>全图</button>
+        </div>
+        <div id="picture"><img id="visual" alt="转换差异"><div id="spots"></div></div>
+        <div class="compare-foot">
+          <div class="regions" id="regions">
+            <button id="goRegion">查看局部</button>
+            <div id="regionPages" class="region-pages" hidden>
+              <button id="backRegion" class="icon" aria-label="上一处"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+              <span id="regionLabel" aria-live="polite"></span>
+              <button id="nextRegion" class="icon" aria-label="下一处"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+            </div>
+          </div>
+          <button id="openTrace" type="button" hidden>定位日志</button>
+        </div>
+      </div>
+      <div id="compareNote" class="hint"></div>
+    </section>
+  </main>
+  <aside id="tools" aria-label="其他工具">
+    <details id="labelTool" class="tool">
+      <summary>图层管理</summary>
+      <div class="detail-body">
+        <button type="button" id="labelLinks" title="按遮罩、剪贴和父子关系分组，只修改当前合成的图层标签">关联图层同色</button>
+        <div class="hint" id="labelResult" role="status">仅当前合成，独立图层保留原色。</div>
+      </div>
+    </details>
+    <details id="sync" class="tool">
+      <summary>同步子合成</summary>
+      <div class="detail-body">
+        <p class="hint">在 AE 中选定上一级合成。</p>
+        <div class="choices">
+          <label><input type="checkbox" id="syncSize"> 尺寸</label>
+          <label><input type="checkbox" id="syncFps"> 帧率</label>
+          <label><input type="checkbox" id="syncTime"> 时间</label>
+        </div>
+        <div id="sizeOpts" hidden>
+          <div class="choices">
+            <label><input type="radio" name="sizeMode" id="sizeMatch" value="match" checked disabled> 对齐所选合成</label>
+            <label><input type="radio" name="sizeMode" id="sizeFit" value="fit" disabled> 按内容裁剪</label>
+          </div>
+          <div id="syncMarginRow" hidden>
+            <label>四边留白 <input type="number" id="syncMargin" min="0" max="200" step="1" value="0" disabled> px</label>
+          </div>
+        </div>
+        <button type="button" id="syncSub" disabled>同步子合成</button>
+        <div role="status">
+          <div id="syncWarn" class="hint"></div>
+          <div id="syncResult" class="hint"></div>
+        </div>
+      </div>
+    </details>
+    <details id="diag" class="tool">
+      <summary>运行诊断</summary>
+      <div class="detail-body hint" id="diagBody"></div>
+    </details>
+  </aside>
+  <script src="js/config.js"></script>
+  <script src="js/png_alpha.js"></script>
+  <script src="js/compare.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "psd-ae-parity"
+version = "3.0.0"
+requires-python = ">=3.10"
+description = "Local CLI toolkit for PSD to After Effects render parity checking and guarded repair."
+readme = "README.md"
+dependencies = [
+    "psd-tools>=1.27,<2",
+    "Pillow>=10",
+    "numpy>=1.24",
+    "fonttools>=4",
+]
+
+[project.scripts]
+psd-ae-parity = "psd_ae_parity.psd_ae_parity:main"
+psd-ae-parity-install-panel = "psd_ae_parity.panel_installer:main"
+
+# Self-contained single-directory layout: pyproject.toml lives INSIDE the
+# package directory, so the directory itself is mapped to the package name.
+# A user receives ONE folder (this one) and can run `pip install .` from it,
+# or just use `python -m psd_ae_parity.psd_ae_parity` from its parent folder.
+[tool.setuptools]
+package-dir = {"psd_ae_parity" = "."}
+packages = ["psd_ae_parity", "psd_ae_parity.rebuild"]
+
+[tool.setuptools.package-data]
+"psd_ae_parity" = ["*.json", "*.bat", "*.md", "*.txt", "*.jsx", "ae_panel/**/*", "jsx/*.jsx", "jsx/*.jsxinc", "jsx/*.json"]
+
+"psd_ae_parity.rebuild" = ["*.json", "*.html", "*.md"]
+
+# runtime_python.txt is machine-local: it holds the absolute path of the
+# interpreter detected on THIS computer. Never ship it to another machine;
+# the installer regenerates it on first run there.
+[tool.setuptools.exclude-package-data]
+"psd_ae_parity" = ["runtime_python.txt"]

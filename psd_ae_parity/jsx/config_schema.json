@@ -1,0 +1,295 @@
+{
+ "schema_version": "1.0",
+ "title": "Unified AE ExtendScript template config contract",
+ "note": "Documentation for humans only. No JSX reads this file. It is NOT the config payload: ES3 has no native JSON parser, so the real config is a pipe-delimited ASCII text file.",
+ "format": "All config files are pure ASCII (UTF-8 compatible), LF line endings, no TAB, no comments, no CJK. Every JSX declares var BOOT = \"@@BOOTSTRAP@@\"; at the top; the runner substitutes the token with the ASCII absolute path of the BOOTSTRAP file when copying the template to an ASCII Temp folder. The BOOTSTRAP file contains EXACTLY ONE line: CONFIG_PATH=<ASCII absolute path of the cfg file>. JSX opens BOOT, reads that single line, takes CONFIG_PATH, then opens the cfg file with File.open(\"r\") + read(). The cfg file is one KEY|VALUE per line, split on the first '|'. Path/name values are percent-encoded (encodeURIComponent style, safe='/:' so '/' and ':' stay literal) and restored with decodeURI(). Keep plain ASCII/numeric keys undecoded. Keys not needed by a template are ignored. No machine-specific path (e.g. C:/Users/.../Temp/...) and no Folder.temp may be hardcoded anywhere.",
+ "bootstrap": {
+  "BOOT": {
+   "type": "path",
+   "decode": false,
+   "declaration": "var BOOT = \"@@BOOTSTRAP@@\"; at the top of every .jsx",
+   "where": "the runner replaces @@BOOTSTRAP@@ with the ASCII absolute path of the BOOTSTRAP file",
+   "value": "ASCII absolute path of the BOOTSTRAP file"
+  },
+  "CONFIG_PATH": {
+   "type": "path",
+   "decode": false,
+   "where": "the one and only line of the BOOTSTRAP file",
+   "value": "ASCII absolute path of the KEY|VALUE cfg file",
+   "required_by": [
+    "import_psd.jsx",
+    "render_frame.jsx",
+    "dump_structure.jsx",
+    "geometry_v5.jsx",
+    "apply_actions.jsx"
+   ]
+  }
+ },
+ "decode_keys": [
+  "PSD",
+  "AEP_IN",
+  "AEP_OUT",
+  "COMP",
+  "OUTBASE",
+  "LOG",
+  "TSV",
+  "MATTE",
+  "PLAN_PATH",
+  "MATTE_NAME",
+  "DISABLE_NAMES",
+  "IMPORT_AS"
+ ],
+ "plain_keys": [
+  "COMP_ID",
+  "TAG",
+  "RUN_ID",
+  "PARENT_COMP_ID",
+  "SRC_COMP_ID",
+  "LAYER_INDEX",
+  "MASK_INDEX",
+  "X1",
+  "Y1",
+  "X2",
+  "Y2"
+ ],
+ "keys": {
+  "PSD": {
+   "type": "path",
+   "decode": true,
+   "description": "source PSD to import"
+  },
+  "AEP_IN": {
+   "type": "path",
+   "decode": true,
+   "description": "existing AEP opened with app.open(new File(...))"
+  },
+  "AEP_OUT": {
+   "type": "path",
+   "decode": true,
+   "description": "AEP saved with app.project.save(); must be a NEW filename, never overwrite"
+  },
+  "COMP": {
+   "type": "text",
+   "decode": true,
+   "description": "CompItem name used to locate a comp"
+  },
+  "COMP_ID": {
+   "type": "int",
+   "decode": false,
+   "description": "CompItem id used to locate a comp"
+  },
+  "OUTBASE": {
+   "type": "path",
+   "decode": true,
+   "description": "render output base; om.file = new File(OUTBASE + '_[#####]')"
+  },
+  "LOG": {
+   "type": "path",
+   "decode": true,
+   "description": "log written with File.open('w') + write() + close()"
+  },
+  "TSV": {
+   "type": "path",
+   "decode": true,
+   "description": "TSV output path for structure/stack dumps"
+  },
+  "TAG": {
+   "type": "text",
+   "decode": false,
+   "description": "ASCII run tag"
+  },
+  "RUN_ID": {
+   "type": "text",
+   "decode": false,
+   "description": "ASCII run identifier"
+  },
+  "MATTE": {
+   "type": "path",
+   "decode": true,
+   "description": "reserved: matte source path"
+  },
+  "PARENT_COMP_ID": {
+   "type": "int",
+   "decode": false,
+   "description": "reserved: parent comp id"
+  },
+  "SRC_COMP_ID": {
+   "type": "int",
+   "decode": false,
+   "description": "reserved: source comp id"
+  },
+  "MATTE_NAME": {
+   "type": "text",
+   "decode": true,
+   "description": "reserved: matte layer name"
+  },
+  "PLAN_PATH": {
+   "type": "path",
+   "decode": true,
+   "description": "pure ASCII plan file, one record per line, '|' separated. geometry_v5.jsx: external descriptor plan holding geometry coordinates (X1/Y1/X2/Y2 are pre-resolved by the runner, JSX does not derive them). apply_actions.jsx: action list supporting DISABLE|<compId>|<layerIndex> and DISABLE_BY_NAME|<percent-encoded layer name>."
+  },
+  "X1": {
+   "type": "float",
+   "decode": false,
+   "description": "geometry lower x bound"
+  },
+  "Y1": {
+   "type": "float",
+   "decode": false,
+   "description": "geometry lower y bound"
+  },
+  "X2": {
+   "type": "float",
+   "decode": false,
+   "description": "geometry upper x bound (replaces the mask x upper bound)"
+  },
+  "Y2": {
+   "type": "float",
+   "decode": false,
+   "description": "geometry upper y bound"
+  },
+  "IMPORT_AS": {
+   "type": "text",
+   "decode": true,
+   "description": "optional override of ImportAsType; default COMP_CROPPED_LAYERS"
+  },
+  "LAYER_INDEX": {
+   "type": "int",
+   "decode": false,
+   "description": "1-based layer index of the target mask"
+  },
+  "MASK_INDEX": {
+   "type": "int",
+   "decode": false,
+   "description": "1-based mask index in ADBE Mask Parade"
+  },
+  "DISABLE_NAMES": {
+   "type": "text",
+   "decode": true,
+   "description": "reserved: names to disable"
+  }
+ },
+ "templates": {
+  "import_psd.jsx": {
+   "required": [
+    "PSD",
+    "AEP_OUT",
+    "LOG"
+   ],
+   "optional": [
+    "IMPORT_AS",
+    "TSV",
+    "TAG",
+    "RUN_ID"
+   ],
+   "log_tokens": [
+    "OPENED",
+    "IMPORTED <numItems> items",
+    "SAVED",
+    "DONE"
+   ],
+   "notes": "Opens PSD via ImportOptions + importAs = ImportAsType.COMP_CROPPED_LAYERS (overridable by IMPORT_AS), dumps the C/L stack to TSV when supplied, saves AEP_OUT."
+  },
+  "render_frame.jsx": {
+   "required": [
+    "AEP_IN",
+    "OUTBASE",
+    "LOG"
+   ],
+   "one_of": [
+    "COMP",
+    "COMP_ID"
+   ],
+   "optional": [
+    "TAG",
+    "RUN_ID",
+    "TSV"
+   ],
+   "log_tokens": [
+    "OM_SETTINGS {...}",
+    "RENDERED",
+    "DONE"
+   ],
+   "notes": "app.open(AEP_IN), find CompItem by COMP name or COMP_ID, renderQueue.items.add(comp), applyTemplate with the built-in TIFF output module template, om.file = new File(OUTBASE + '_[#####]'), renderQueue.render(). No direct PNG frame export is used."
+  },
+  "dump_structure.jsx": {
+   "required": [
+    "AEP_IN",
+    "TSV",
+    "LOG"
+   ],
+   "optional": [
+    "TAG",
+    "RUN_ID"
+   ],
+   "log_tokens": [
+    "DONE nC/nL/nM"
+   ],
+   "notes": "Read-only walk of every CompItem / Layer / Mask; emits C, L and M TSV rows using the ae_dump_masks.jsx column layout. No TARGET_IDS and no count thresholds."
+  },
+  "geometry_v5.jsx": {
+   "required": [
+    "AEP_IN",
+    "AEP_OUT",
+    "LOG",
+    "COMP_ID",
+    "LAYER_INDEX",
+    "MASK_INDEX",
+    "X1",
+    "Y1",
+    "X2",
+    "Y2"
+   ],
+   "optional": [
+    "PLAN_PATH",
+    "TSV",
+    "TAG",
+    "RUN_ID"
+   ],
+   "log_tokens": [
+    "VERTICES_BEFORE",
+    "VERTICES_AFTER",
+    "SAVED",
+    "DONE"
+   ],
+   "notes": "Locates ADBE Mask Shape, maps the old vertices onto X1/Y1/X2/Y2, re-assigns the WHOLE vertices array (sh.vertices = newArr) before sp.setValue(sh), reads back to verify, then saves AEP_OUT. Geometry-only: no new layer, precomp, nesting or track matte."
+  },
+  "apply_actions.jsx": {
+   "purpose": "open AEP_IN, apply the PLAN_PATH action list, save a NEW AEP at AEP_OUT",
+   "required": [
+    "AEP_IN",
+    "AEP_OUT",
+    "PLAN_PATH",
+    "LOG"
+   ],
+   "optional": [
+    "TAG",
+    "RUN_ID",
+    "TSV"
+   ],
+   "actions": [
+    "DISABLE|<compId>|<layerIndex> -> comp.layer(idx).enabled = false",
+    "DISABLE_BY_NAME|<percent-encoded layer name> -> scan every comp/layer, disable name matches"
+   ],
+   "log_tokens": [
+    "ACTION_OK",
+    "ACTION_FAIL:<reason>",
+    "ACTIONS ok=<n> fail=<n>",
+    "SAVED",
+    "DONE"
+   ],
+   "notes": "app.open(new File(AEP_IN)); PLAN_PATH is a pure ASCII '|' separated action file read with File.open('r') + read(). Each line logs ACTION_OK or ACTION_FAIL:<reason>. AEP_OUT must be new (refuses overwrite). ISOLATION_ABORT, DO_NOT_SAVE_CHANGES, SAFE_QUIT, beginSuppressDialogs, ES3, @@BOOTSTRAP@@ all enforced. STATIC_ONLY - not executed (AE launches suspended after P0 incident)."
+  }
+ },
+ "hard_rails": [
+  "PURE ASCII / ES3 / GENERATED TEMPLATE header comment",
+  "every .jsx declares var BOOT = \"@@BOOTSTRAP@@\"; no hardcoded machine path, no Folder.temp",
+  "never create a blank project with a project-creation call; obtain a project only with app.open(new File(...))",
+  "startup isolation check: app.project.file empty AND app.project.numItems == 0, else write ISOLATION_ABORT to LOG and stop immediately (never close/save/quit an existing project)",
+  "app.beginSuppressDialogs() allowed; dialog suppression is never turned off",
+  "on success app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES) then app.quit()",
+  "ES3: no native JSON helpers; (new Date()).getTime(); String(e); Number()->String() for enums; every property read/write in try/catch with NA fallback",
+  "all LOG writes use File.open('w') + write() + close() with the path read from CFG",
+  "every .jsx passes all(ord(c) < 128 for c in content)"
+ ]
+}

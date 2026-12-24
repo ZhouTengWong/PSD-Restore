@@ -1,0 +1,5 @@
+# Python 3.10+ on Windows with Adobe After Effects 2027 (local CLI, no online service).
+psd-tools>=1.27,<2
+Pillow>=10
+numpy>=1.24
+fonttools>=4

@@ -1,0 +1,36 @@
+// Called only inside an isolated build or comparison host, after saving.
+// Neither caller saves this temporary render queue.
+function psdRenderCompareFrame(project, root, output, report) {
+    var item, i;
+    report("COMP " + root.id + " " + root.width + "x" + root.height);
+
+    var queue = project.renderQueue;
+    for (i = queue.numItems; i >= 1; i--) { queue.item(i).remove(); }
+    if (queue.numItems !== 0) { throw new Error("could not empty the project's render queue"); }
+    item = queue.items.add(root);
+    var renderSettings = item.getSettings(GetSettingsFormat.STRING);
+    report("RENDER SETTINGS " + renderSettings.Quality + " / " + renderSettings.Resolution);
+    item.timeSpanStart = 0;
+    item.timeSpanDuration = Math.min(root.frameDuration, root.duration);
+
+    var om = item.outputModule(1), templates = om.templates, settings, template = "", alphaTemplate = "";
+    for (i = 0; i < templates.length; i++) {
+        if (!/tiff/i.test(templates[i])) { continue; }
+        om.applyTemplate(templates[i]);
+        settings = om.getSettings(GetSettingsFormat.STRING);
+        if (settings.Format === "TIFF Sequence" && settings.Channels === "RGB + Alpha") {
+            if (settings.Color === "Straight (Unmatted)") { template = templates[i]; break; }
+            if (!alphaTemplate) { alphaTemplate = templates[i]; }
+        }
+    }
+    template = template || alphaTemplate;
+    if (!template) { throw new Error("TIFF Sequence with alpha output module template missing"); }
+    om.applyTemplate(template);
+    settings = om.getSettings(GetSettingsFormat.STRING);
+    report("OUTPUT " + template + " / " + settings.Format + " / " + settings.Channels + " / " + settings.Color);
+    om.file = output;
+    item.render = true;
+    queue.render();
+    if (item.status !== RQItemStatus.DONE) { throw new Error("incomplete render"); }
+    report("DONE");
+}

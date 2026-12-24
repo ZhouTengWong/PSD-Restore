@@ -1,0 +1,119 @@
+{
+  "version": "1.0",
+  "_comment": "Layered config. Precedence: CLI flags > PSP_* env vars > this file > DEFAULTS in config.py. All machine-specific absolute paths live HERE and nowhere else in source.",
+  "env": {
+    "afterfx_path": "",
+    "aerender_path": "",
+    "powershell_path": "",
+    "temp_root": "",
+    "headless_args": [
+      "-m",
+      "-noui",
+      "-r"
+    ],
+    "launch_timeout_s": 1500,
+    "cleanup_timeout_s": 30,
+    "stdio_devnull": true
+  },
+  "guardrails": {
+    "require_isolation_abort": true,
+    "kill_only_windowless": true,
+    "kill_only_new_windowless": true,
+    "protect_preexisting_pids": true,
+    "_guard_note": "2026-11-30 P0 fix: MainWindowHandle==0 alone killed a GUI AE instance carrying unsaved work. Cleanup now NEVER kills a PID that existed at preflight, nor any PID that ever had a window; it only kills NEW windowless PIDs launched by this run.",
+    "suppress_dialogs": true,
+    "never_new_project": true,
+    "snapshot_gui_processes": true,
+    "forbid_existing_output_overwrite": true,
+    "ascii_jsx_only": true,
+    "percent_encode_paths": true,
+    "close_without_saving": true,
+    "no_end_suppress_dialogs": true
+  },
+  "ae": {
+    "import_as": "COMP_CROPPED_LAYERS",
+    "render_template_preference": [
+      "png",
+      "tiff"
+    ],
+    "output_pattern": "_[#####]",
+    "comp_name_policy": "top_level_comp",
+    "render_time_span_frames": 1
+  },
+  "rules": {
+    "default_profile": "safe",
+    "zero_regression_threshold": 1.0,
+    "require_census_delta_zero": true,
+    "on_gate_fail": "skip_and_record_reason",
+    "profiles": {
+      "detect": {
+        "actions_enabled": false,
+        "rules": [
+          "R1",
+          "R2",
+          "R3",
+          "R4",
+          "R5",
+          "R6",
+          "R7"
+        ]
+      },
+      "safe": {
+        "actions_enabled": true,
+        "rules": [
+          "R1",
+          "R2",
+          "R3",
+          "R4",
+          "R5",
+          "R6",
+          "R7"
+        ]
+      },
+      "r1_only": {
+        "actions_enabled": true,
+        "rules": [
+          "R1"
+        ]
+      },
+      "strict": {
+        "actions_enabled": true,
+        "require_bit_exact_baseline": true,
+        "rules": [
+          "R1",
+          "R2",
+          "R3",
+          "R4",
+          "R5",
+          "R6",
+          "R7"
+        ]
+      }
+    }
+  },
+  "oracle": {
+    "require_composite": true,
+    "fail_closed": true,
+    "supported_color_modes": [
+      "RGB",
+      "GRAYSCALE"
+    ],
+    "supported_depths": [
+      8
+    ],
+    "never_build_compensation_layer": true,
+    "never_flatten_truth_as_background": true
+  },
+  "output": {
+    "layout_version": "1.0",
+    "runs_root": "13_toolchain_runs",
+    "subdirs": [
+      "probe",
+      "aep",
+      "renders",
+      "report",
+      "log"
+    ],
+    "artifact_prefix": "psp"
+  }
+}

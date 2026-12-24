@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PSD 与 AE · 像素对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111518;color:#e6ebef;font:14px/1.55 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1820px;margin:auto;padding:clamp(12px,2.5vw,42px)}h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.04em}h2{font-size:15px;font-weight:600}
+.row,header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}small,.muted,footer{color:#a8b3bd;font-size:12px}
+strong{font-weight:600;color:#87e0cc}button,select{background:#232b30;color:inherit;border:1px solid #39454e;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{background:#314048}button[aria-pressed=true]{background:#b2efdf;color:#102523;border-color:#b2efdf}
+button:focus-visible, input:focus-visible, select:focus-visible{outline:2px solid #a3f8df;outline-offset:3px}
+section{display:grid;grid-template-columns:minmax(0,1fr) 308px;gap:18px;align-items:start}
+.panel{background:#1a2024;border:1px solid #313b41;border-radius:12px;min-width:0;overflow:hidden}
+.tools,.detail,.status,aside>div:first-child{padding:14px 16px}.tools{justify-content:space-between}.tools .row{gap:5px}
+#stage{position:relative;background:#090b0e}canvas{display:block;width:100%;aspect-ratio:16/9;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#load{position:absolute;inset:44% 0 auto;text-align:center}#split{width:100%;flex:1;min-width:60px}
+input{accent-color:#8ee6ce}.status{border-top:1px solid #333e45;display:grid;gap:10px}#read{font:12px/1.6 Consolas,monospace;color:#b3ded5;overflow-wrap:anywhere}
+.legend{height:8px;width:96px;border-radius:6px;background:linear-gradient(90deg,#ffb63b,#ff4937,#ffefff)}
+.detail{padding-top:17px}#hint{margin-top:6px;overflow-wrap:anywhere}#regions{max-height:min(69vh,830px);overflow:auto}
+#regions button{display:block;width:100%;text-align:left;border:0;border-radius:0;background:transparent;padding:10px 15px;border-top:1px solid #2c353b}
+#regions button:hover{background:#242e34}#regions button[aria-pressed=true]{background:#233e38;color:#cafff1;box-shadow:inset 3px 0 #87e0cc}
+#regions b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#regions span{display:block;font-size:12px;color:#aab9c3}
+#regions h2{color:#8ed8c6;background:#141a1e;font-size:12px;padding:8px 15px}
+footer{padding:12px 2px;max-width:1180px}#count{font-size:16px}#count strong{font-size:21px;margin:0 5px}
+@media(max-width:920px){section{grid-template-columns:minmax(0,1fr)}#regions{max-height:370px}.tools,.status{padding:10px}.row{gap:6px}button,select{padding:6px 9px}}
+</style>
+<main>
+<header><div><h1>像素对照</h1><p class="muted" id="meta"></p></div><div id="count" aria-live="polite"></div></header>
+<section><div>
+<div class="panel">
+<div class="tools row">
+<div class="row" id="modes"><button data-mode="diff" aria-pressed="true">差异图</button><button data-mode="split">左右划分</button><button data-mode="a">PSD</button><button data-mode="b">AE</button></div>
+<div class="row"><button id="fit">全图</button><button id="less" aria-label="缩小">−</button><button id="one">1:1</button><button id="more" aria-label="放大">＋</button><small id="scale"></small></div>
+</div>
+<div id="stage"><canvas id="view" aria-label="按原始坐标显示两张画面。滚轮缩放，拖动画面平移。"></canvas><div id="load" role="status">正在解码原始像素…</div></div>
+<div class="status">
+<div class="row" id="splitBox" style="display:none"><span>PSD</span><input type="range" id="split" aria-label="左右分界" value="50" min="0" max="100"><span>AE</span></div>
+<div class="row"><label>最大通道差 &gt; <select id="limit" aria-label="差异阈值"><option>0</option><option>2</option><option>5</option><option selected>10</option><option>16</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select></label><div class="row" id="legend"><small>轻微</small><span class="legend"></span><small>明显</small></div><small>滚轮缩放 · 拖动平移</small></div>
+<output id="read">移入画面读取原始 RGB 数值</output>
+</div></div>
+<div class="detail"><h2 id="chosen">全画面</h2><p class="muted" id="hint"></p></div>
+</div>
+<aside class="panel"><div><h2>定位差异</h2><p class="muted">选择区域放大。图层名按 PSD 边界推测，可能有多层重叠。</p></div><div id="regions"></div></aside>
+</section>
+<footer id="note"></footer>
+</main>
+<script>
+const data=@@DATA@@,W=data.width,H=data.height,S=data.summary,$=id=>document.getElementById(id);
+const view=$('view'),ctx=view.getContext('2d',{alpha:false}),fmt=n=>n.toLocaleString('zh-CN');
+let a,b,A,B,D,peak,mode='diff',cx=W/2,cy=H/2,zoom=1,full=true,sel=-1,drag=null,ready=false;
+const lower=()=>Math.min(view.width/W,view.height/H), upper=()=>Math.max(12,lower());
+async function decode(raw){
+ const binary=atob(raw),bytes=new Uint8Array(binary.length);
+ for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+ const rgb=new Uint8Array(await new Response(stream).arrayBuffer());
+ if(rgb.length!==3*W*H)throw Error('数据长度错误');
+ return rgb;
+}
+function surface(){
+ const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;return canvas;
+}
+function source(rgb){
+ const c=surface(),g=c.getContext('2d'),im=g.createImageData(W,H),p=im.data;
+ for(let i=0,j=0;i<rgb.length;i+=3,j+=4){p[j]=rgb[i];p[j+1]=rgb[i+1];p[j+2]=rgb[i+2];p[j+3]=255}
+ g.putImageData(im,0,0);return c;
+}
+function heat(){
+ const g=D.getContext('2d'),im=g.createImageData(W,H),p=im.data,limit=+$('limit').value;
+ for(let i=0,j=0,k=0;k<peak.length;i+=3,j+=4,k++){
+  const v=peak[k],bg=(a[i]*.2+a[i+1]*.7+a[i+2]*.1)*.42;
+  if(v<=limit){p[j]=bg;p[j+1]=bg+3;p[j+2]=bg+6}
+  else{p[j]=255;p[j+1]=v<=64?182-125*v/64:57+182*(v-64)/191;p[j+2]=v<=64?59:59+196*(v-64)/191}
+  p[j+3]=255;
+ }
+ g.putImageData(im,0,0);
+ const count=S.histogram.slice(limit+1).reduce((x,y)=>x+y,0);
+ $('count').innerHTML='差值 &gt; '+limit+' 的像素 <strong>'+fmt(count)+'</strong> '+(100*count/S.pixels).toFixed(2)+'%';
+}
+function paint(){
+ if(!ready)return;
+ const w=view.width,h=view.height,edge=w*$('split').value/100;
+ zoom=Math.min(upper(),Math.max(lower(),zoom));
+ const clamp=(v,size,span)=>span>=size?size/2:Math.min(size-span/2,Math.max(span/2,v));
+ cx=clamp(cx,W,w/zoom);cy=clamp(cy,H,h/zoom);
+ const left=w/2-cx*zoom,top=h/2-cy*zoom;
+ ctx.fillStyle='#090b0e';ctx.fillRect(0,0,w,h);ctx.imageSmoothingEnabled=zoom<1;
+ const draw=c=>ctx.drawImage(c,left,top,W*zoom,H*zoom);
+ if(mode==='split'){
+  draw(B);ctx.save();ctx.beginPath();ctx.rect(0,0,edge,h);ctx.clip();draw(A);ctx.restore();
+  ctx.fillStyle='#aaffdd';ctx.fillRect(edge-1,0,2,h)
+ }else draw(mode==='diff'?D:mode==='a'?A:B);
+ $('scale').textContent=Math.round(zoom*100)+'%';
+}
+function resize(){
+ const r=view.getBoundingClientRect();view.width=Math.max(1,Math.round(r.width*devicePixelRatio));view.height=Math.max(1,Math.round(r.height*devicePixelRatio));
+ if(full)zoom=lower();paint();
+}
+function select(i){
+ sel=i;full=i<0;
+ for(const [k,el] of [...$('regions').querySelectorAll('button')].entries())el.setAttribute('aria-pressed',k===i);
+ if(full){
+  cx=W/2;cy=H/2;zoom=lower();$('chosen').textContent='全画面';
+  $('hint').textContent='完全相同的像素占 '+(100*S.exact/S.pixels).toFixed(2)+'%，RGB 平均绝对通道差为 '+S.mae.toFixed(3)+' / 255。';
+ }else{
+  const item=data.regions[i],[x,y,r,bottom]=item.box;
+  cx=(x+r)/2;cy=(y+bottom)/2;zoom=Math.min(view.width/(r-x+52),view.height/(bottom-y+48));
+  $('chosen').textContent=item.title+'　·　左上 ('+x+', '+y+')　'+(r-x)+' × '+(bottom-y)+' px　·　最大差 '+item.peak;
+  $('hint').textContent=item.candidates.length?'相交图层　'+item.candidates.map(t=>t.path+'  #'+t.id).join('　｜　'):'此区域没有明确对应的图层边界。';
+ }
+ paint();
+}
+function setMode(next){
+ mode=next;for(const el of $('modes').children)el.setAttribute('aria-pressed',el.dataset.mode===mode);
+ $('splitBox').style.display=mode==='split'?'flex':'none';$('legend').style.display=mode==='diff'?'flex':'none';paint();
+}
+function changeZoom(next,x=view.width/2,y=view.height/2){
+ const old=zoom;zoom=Math.min(upper(),Math.max(lower(),next));full=zoom===lower();
+ cx+=(x-view.width/2)*(1/old-1/zoom);cy+=(y-view.height/2)*(1/old-1/zoom);paint();
+}
+function point(e){const r=view.getBoundingClientRect();return [(e.clientX-r.left)*view.width/r.width,(e.clientY-r.top)*view.height/r.height]}
+function move(e){
+ if(!ready)return;
+ const [u,v]=point(e);
+ if(drag){
+  if(drag.split)$('split').value=100*u/view.width;
+  else{cx=drag.cx+(drag.u-u)/zoom;cy=drag.cy+(drag.v-v)/zoom}
+  paint();
+ }
+ const x=Math.floor(cx+(u-view.width/2)/zoom),y=Math.floor(cy+(v-view.height/2)/zoom),i=y*W+x;
+ if(x<0||y<0||x>=W||y>=H){$('read').textContent='—';return}
+ $('read').textContent='('+x+', '+y+')　 PSD ['+a.subarray(i*3,i*3+3).join(', ')+']　 AE ['+b.subarray(i*3,i*3+3).join(', ')+']　 Δmax '+peak[i];
+}
+async function start(){
+ $('meta').textContent=data.psd+'　/　AE 首帧　·　'+W+' × '+H+' px';
+ $('note').textContent='原始 8 位 RGB，坐标从左上角 (0, 0) 起算。'+(data.embedded_icc?'两份素材的嵌入配置一致。':'两份素材均无嵌入 ICC。')+'阈值只影响全图计数和差异着色，右侧排名固定。暗色底图供定位，差异图亮度不代表实际画面亮度。';
+ [a,b]=await Promise.all([decode('@@PSD@@'),decode('@@AE@@')]);
+ A=source(a);B=source(b);D=surface();peak=new Uint8Array(W*H);
+ for(let k=0,i=0;k<peak.length;k++,i+=3)peak[k]=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));
+ let previous='';
+ data.regions.forEach((item,i)=>{
+  if(previous!==item.kind){const h=document.createElement('h2');h.textContent=({focus:'关注区域',strong:'强差异聚集区 · 按超过 64 的像素数',broad:'大面积差异 · 按局部差值总量，单点上限 32'})[item.kind];$('regions').append(h);previous=item.kind}
+  const el=document.createElement('button'),t=document.createElement('b'),s=document.createElement('span');
+  t.textContent=item.title;s.textContent='('+item.box[0]+', '+item.box[1]+')　> '+(item.kind==='strong'?'64　'+fmt(item.gt64):'10　'+fmt(item.gt10))+' px';
+  el.append(t,s);el.onclick=()=>select(i);$('regions').append(el);
+ });
+ for(const el of $('modes').children)el.onclick=()=>setMode(el.dataset.mode);
+ $('split').oninput=paint;$('limit').onchange=()=>{heat();paint()};
+ $('fit').onclick=()=>select(-1);$('less').onclick=()=>changeZoom(zoom/1.6);$('more').onclick=()=>changeZoom(zoom*1.6);$('one').onclick=()=>changeZoom(1);
+ view.onwheel=e=>{e.preventDefault();changeZoom(zoom*Math.exp(-e.deltaY*.0015),...point(e))};
+ view.onpointerdown=e=>{const [u,v]=point(e);drag={cx,cy,u,v,split:mode==='split'&&Math.abs(u-view.width*$('split').value/100)<22*devicePixelRatio};view.setPointerCapture(e.pointerId)};
+ view.onpointermove=move;view.onlostpointercapture=()=>{drag=null};
+ heat();ready=true;resize();select(-1);setMode('diff');new ResizeObserver(resize).observe(view);$('load').hidden=true;
+}
+start().catch(e=>{$('load').textContent='无法载入画面，请用新版 Chrome 或 Edge 打开。 '+e.message});
+</script>
+</html>
