@@ -37,38 +37,29 @@
     try {
       var load = typeof require === 'function' ? require : window.cep_node.require.bind(window.cep_node);
       var request = load('https').get({
-        hostname: 'api.github.com',
-        path: '/repos/' + repo + '/releases/latest',
-        headers: { 'User-Agent': 'PSD-Restore', Accept: 'application/vnd.github+json' }
+        hostname: 'github.com',
+        path: '/' + repo + '/releases/latest',
+        headers: { 'User-Agent': 'PSD-Restore' }
       }, function (response) {
-        if (response.statusCode !== 200) {
-          response.resume();
+        response.resume();
+        var prefix = '/' + repo + '/releases/tag/';
+        var location = String(response.headers.location || '').replace(/^https:\/\/github\.com(?=\/)/, '');
+        var tag = location.indexOf(prefix) === 0 && location.slice(prefix.length);
+        var next = /^v\d+\.\d+\.\d+$/.test(tag) && version(tag);
+        if (response.statusCode !== 302 || !next) {
           finish('GitHub 暂时无法查询，稍后重试。');
           return;
         }
-        var body = '';
-        response.setEncoding('utf8');
-        response.on('data', function (chunk) {
-          body += chunk;
-          if (body.length > 262144) { request.destroy(new Error('response too large')); }
-        });
-        response.on('error', function () { finish('检查更新失败，请稍后重试。'); });
-        response.on('end', function () {
-          try {
-            var release = JSON.parse(body), next = version(release.tag_name);
-            if (!next || release.draft || release.prerelease) { throw new Error('release'); }
-            if (!newer(next, installed)) { finish('已是最新版 ' + current); return; }
-            var name = 'PSD-Restore-v' + next.join('.') + '-Windows.zip';
-            var url = 'https://github.com/' + repo + '/releases/download/v' + next.join('.') + '/' + name;
-            var file = release.assets.some(function (asset) {
-              return asset.name === name && asset.browser_download_url === url;
-            });
-            if (!file || !cep || !cep.openURLInDefaultBrowser) { throw new Error('download'); }
-            finish('发现新版 ' + next.join('.') + ' · 当前 ' + current);
-            download.hidden = false;
-            download.onclick = function () { cep.openURLInDefaultBrowser(url); };
-          } catch (e) { finish('未找到可下载的 Windows 版本。'); }
-        });
+        if (!newer(next, installed)) { finish('已是最新版 ' + current); return; }
+        var name = 'PSD-Restore-' + tag + '-Windows.zip';
+        var url = 'https://github.com/' + repo + '/releases/download/' + tag + '/' + name;
+        if (!cep || !cep.openURLInDefaultBrowser) {
+          finish('已发现新版，请前往 GitHub 下载。');
+          return;
+        }
+        finish('发现新版 ' + next.join('.') + ' · 当前 ' + current);
+        download.hidden = false;
+        download.onclick = function () { cep.openURLInDefaultBrowser(url); };
       });
       request.setTimeout(12000, function () { request.destroy(new Error('timeout')); });
       request.on('error', function () { finish('无法连接 GitHub，请检查网络后重试。'); });
