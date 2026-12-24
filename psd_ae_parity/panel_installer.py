@@ -76,6 +76,12 @@ def _copy_panel(target: str) -> None:
                          os.path.join(dest_dir, name))
 
 
+def open_version() -> str:
+    """Capture the installed release even if the source is edited later."""
+    from pathlib import Path
+    return (Path(HERE) / "release_version.txt").read_text(encoding="ascii").strip()
+
+
 def _fill_config(target: str, build: str) -> None:
     """Replace placeholders ONLY inside the clean template we just copied."""
     path = os.path.join(target, "js", "config.js")
@@ -86,6 +92,7 @@ def _fill_config(target: str, build: str) -> None:
         "@@STATE@@": _norm(os.path.join(PARENT, "output", "ae_parity",
                                         "13_toolchain_runs", "panel_state.txt")),
         "@@BUILD@@": build,
+        "@@VERSION@@": open_version(),
         "@@PKGROOT@@": _norm(PARENT),
     }
     for key, value in values.items():

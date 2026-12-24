@@ -124,6 +124,16 @@
         </div>
       </div>
     </details>
+    <details id="updateTool" class="tool">
+      <summary>软件更新</summary>
+      <div class="detail-body">
+        <div class="actions">
+          <button type="button" id="checkUpdate">检查更新</button>
+          <button type="button" id="downloadUpdate" hidden>下载新版</button>
+        </div>
+        <div class="hint" id="updateResult" role="status"></div>
+      </div>
+    </details>
     <details id="diag" class="tool">
       <summary>运行诊断</summary>
       <div class="detail-body hint" id="diagBody"></div>
@@ -133,5 +143,6 @@
   <script src="js/png_alpha.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/update.js"></script>
 </body>
 </html>

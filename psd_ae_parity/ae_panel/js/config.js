@@ -2,6 +2,7 @@
 window.PSP = {
   workerBat: "@@WORKER_BAT@@",
   statePath: "@@STATE@@",
+  version: "@@VERSION@@",
   build: "@@BUILD@@",
   pkgRoot: "@@PKGROOT@@"
 };
