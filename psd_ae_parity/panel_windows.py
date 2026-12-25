@@ -63,6 +63,63 @@ def ae_pid() -> int | None:
     return None
 
 
+def ae_exe_path(pid: int | None) -> str:
+    """Full AfterFX.exe path of one verified AE process, else "".
+
+    Used to match the headless build to the AE hosting the panel: projects
+    saved by a newer AE cannot be imported into an older GUI AE.
+    """
+    if os.name != "nt" or type(pid) is not int or not 0 < pid <= 0xffffffff:
+        return ""
+    try:
+        k = C.WinDLL("kernel32", use_last_error=True)
+        # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        handle = _fn(k, "OpenProcess", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)(0x101000, False, pid)
+        if not handle:
+            return ""
+        try:
+            path = C.create_unicode_buffer(32768)
+            n = W.DWORD(len(path))
+            query = _fn(k, "QueryFullProcessImageNameW", W.BOOL, W.HANDLE, W.DWORD,
+                        W.LPWSTR, C.POINTER(W.DWORD))
+            if not query(handle, 0, path, C.byref(n)):
+                return ""
+            if PureWindowsPath(path.value).name.casefold() != "afterfx.exe":
+                return ""
+            return path.value
+        finally:
+            _fn(k, "CloseHandle", W.BOOL, W.HANDLE)(handle)
+    except (OSError, AttributeError):
+        return ""
+
+
+def align_headless_to_gui() -> str:
+    """Match the isolated build to the AE version hosting the panel.
+
+    AE projects are not backward compatible: a project saved by headless
+    AE 2026 cannot be imported into the AE 2024 GUI that launched this
+    panel. The config pins one absolute host executable machine-wide, so
+    override env.afterfx_path / env.aerender_path from the real host process.
+    load_config() gives PSP_* precedence over the config file. Detection
+    failure is silent: keep whatever build the config selected.
+    """
+    try:
+        exe = ae_exe_path(ae_pid()).replace("\\", "/")
+        if not exe:
+            return ""
+        render = os.path.join(os.path.dirname(exe), "aerender.exe").replace("\\", "/")
+        # Short aliases map to the same config keys. Avoid depending on the
+        # order of environment variables in the worker and its CLI child.
+        os.environ.pop("PSP_AFTERFX_PATH", None)
+        os.environ["PSP_ENV_AFTERFX_PATH"] = exe
+        if os.path.isfile(render):
+            os.environ.pop("PSP_AERENDER_PATH", None)
+            os.environ["PSP_ENV_AERENDER_PATH"] = render
+        return "后台 AE 已对齐当前面板宿主：" + exe
+    except Exception:
+        return ""
+
+
 def _created(k, handle):
     times = [C.c_uint64() for _ in range(4)]
     get = _fn(k, "GetProcessTimes", W.BOOL, W.HANDLE, *([C.POINTER(C.c_uint64)] * 4))

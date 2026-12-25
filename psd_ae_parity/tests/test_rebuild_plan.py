@@ -68,7 +68,43 @@ class InstanceTest(unittest.TestCase):
         self.assertEqual(og["host"], "main")
 
 
+def _levels(black=63, **overrides):
+    edit = dict(channel="Cmps", input=[black, 255], gamma=1, output=[0, 255])
+    edit.update(overrides)
+    return dict(type="levels", enabled=True, code="Lvls", params={"adjs": [edit]})
+
+
 class SmartTest(unittest.TestCase):
+    def test_levels_order_and_switches(self):
+        hue = dict(type="huesaturation", enabled=True, params={"adjs": [{"saturation": -100}]})
+        sf = dict(filters=[hue, _levels(), dict(_levels(89), enabled=False)])
+        rows = pl.smart_filter_rows(sf)["rows"]
+        self.assertEqual([r["match"] for r in rows],
+                         ["ADBE HUE SATURATION", "ADBE Easy Levels2", "ADBE Easy Levels2"])
+        self.assertEqual([r["params"] for r in rows],
+                         ["3=0;4=-100;5=0;6=0", "3=0.247058824;4=1", "3=0.349019608;4=1"])
+        self.assertEqual([r["enabled"] for r in rows], [True, True, False])
+        self.assertEqual(pl.smart_filter_rows(sf, "stored_last")["rows"], rows[::-1])
+        sf["enabled"] = False
+        self.assertEqual([r["enabled"] for r in pl.smart_filter_rows(sf)["rows"]], [False]*3)
+
+    def test_levels_explicit_values(self):
+        f = _levels(input=[51, 204], gamma=1.5, output=[102, 153])
+        row, = pl.smart_filter_rows(dict(filters=[f]))["rows"]
+        self.assertEqual(row["params"], "3=0.2;4=0.8;5=1.5;6=0.4;7=0.6")
+
+    def test_levels_invalid(self):
+        multiple = _levels()
+        multiple["params"]["adjs"].append({"channel": "Rd"})
+        for f in [multiple, dict(_levels(), params={}), _levels(channel="Rd"),
+                  _levels(channel="????"), _levels(channel=None), _levels(input=[]),
+                  _levels(input=[20, 12]), _levels(input=[False, 255]), _levels(gamma=0),
+                  _levels(gamma=float("nan")), _levels(output=[0, 256]), _levels(output=["0"])]:
+            with self.subTest(f=f):
+                result = pl.smart_filter_rows(dict(filters=[f]))
+                self.assertFalse(result["rows"])
+                self.assertIn("Lvls", result["notes"][0])
+
     def test_axis_aligned_and_rotated(self):
         t = pl.smart_transform([10, 20, 110, 20, 110, 70, 10, 70], 200, 100)
         self.assertAlmostEqual(t["cx"], 60.0)
@@ -135,6 +171,24 @@ class MakePlanTest(unittest.TestCase):
             raw = fh.read()
         raw.decode("ascii")  # plan must be pure ASCII
         return st, [ln.split("|") for ln in raw.decode("ascii").splitlines()]
+
+    def test_shared_source_keeps_levels_on_instance(self):
+        so = dict(file="layers/1.png", filename="source.png",
+                  transform_box=[0, 0, 60, 0, 60, 40, 0, 40])
+        hue = dict(type="huesaturation", enabled=True, params={"adjs": [{"saturation": -100}]})
+        self.scene["layers"] = [
+            dict(self.scene["layers"][1], kind="smartobject", id=i, effects=[], fill_opacity=255,
+                 smartobject=dict(so, smart_filters=dict(filters=filters)))
+            for i, filters in enumerate(([hue], [hue, _levels()]), 1)]
+        with open(self.sp, "w", encoding="utf8") as fh:
+            json.dump(self.scene, fh)
+        stats, rows = self._rows()
+        self.assertEqual(stats["counts"]["smart_comps"], 1)
+        a, b = [r for r in rows if r[0] == "L" and r[12] == "precomp"]
+        self.assertEqual(a[10], b[10])
+        self.assertEqual([(r[1:3], urllib.parse.unquote(r[3])) for r in rows if r[0] == "A"],
+                         [(b[1:3], "ADBE HUE SATURATION"), (a[1:3], "ADBE HUE SATURATION"),
+                          (a[1:3], "ADBE Easy Levels2")])
 
     def test_style_rows_and_copy_names(self):
         st, rows = self._rows()

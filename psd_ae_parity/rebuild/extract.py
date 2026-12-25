@@ -31,6 +31,7 @@ from PIL import Image
 
 from psd_tools import PSDImage
 from psd_tools.constants import Resource, Tag
+from psd_tools.psd.descriptor import List as DescriptorList
 from psd_tools.psd.parse_limits import ParseLimits
 
 LIMITS = ParseLimits(max_objects=20_000_000, max_nesting_depth=1024)
@@ -493,7 +494,28 @@ SO_EXT = {"8bps": "psd", "8bpb": "psb", "giff": "gif", "png": "png",
           "JPEG": "jpg", "jpeg": "jpg", "TIFF": "tif", "PDF": "pdf"}
 
 
-FILTER_TYPES = {"HStr": "huesaturation", "GsnB": "gaussian_blur"}
+FILTER_TYPES = {"HStr": "huesaturation", "GsnB": "gaussian_blur", "Lvls": "levels"}
+
+
+def _levels_params(flt: Any) -> Dict[str, Any]:
+    def sequence(v):
+        return v if isinstance(v, (DescriptorList, list, tuple)) else []
+
+    def number(v):
+        value = _scalar(v)
+        return value if type(value) in (int, float) else None
+
+    edits = []
+    for adj in sequence(_get(flt, "Adjs")):
+        refs = sequence(_get(adj, "Chnl"))
+        channel = getattr(refs[0], "enum", None) if len(refs) == 1 else None
+        edits.append({
+            "channel": _key(channel) if channel is not None else None,
+            "input": [number(v) for v in sequence(_get(adj, "Inpt"))],
+            "gamma": number(_get(adj, "Gmm", 1)),
+            "output": [number(v) for v in sequence(_get(adj, "Otpt", [0, 255]))],
+        })
+    return {"adjs": edits}
 
 
 def _fourcc(v: Any) -> Optional[str]:
@@ -506,7 +528,7 @@ def _fourcc(v: Any) -> Optional[str]:
 
 def extract_smart_filters(layer: Any) -> Optional[Dict[str, Any]]:
     """Smart filters (SoLd/SoLE 'filterFX'). The list is kept in stored order
-    (filterFXList index 0 first); typed params for Hue/Saturation and Gaussian Blur,
+    (filterFXList index 0 first); typed params for Hue/Saturation, Levels and Gaussian Blur,
     the raw descriptor for everything else."""
     data = None
     for tag in ("SMART_OBJECT_LAYER_DATA1", "SMART_OBJECT_LAYER_DATA2"):
@@ -545,6 +567,8 @@ def extract_smart_filters(layer: Any) -> Optional[Dict[str, Any]]:
                              "lightness": _scalar(_get(a, "Lght")),
                              "has_range": _get(a, "LclR") is not None})
             rec["params"] = {"colorize": bool(_scalar(_get(flt, "Clrz", False))), "adjs": adjs}
+        elif rec["type"] == "levels":
+            rec["params"] = _levels_params(flt)
         elif rec["type"] == "gaussian_blur":
             rec["params"] = {"radius": _scalar(_get(flt, "Rds"))}
         out["filters"].append(rec)

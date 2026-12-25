@@ -66,6 +66,7 @@
     var percent = data.changed * 100 / data.total;
     var amount = percent > 0 && percent < 0.01 ? '不足 0.01%' : percent.toFixed(2) + '%';
     message(data.changed ? '明显差异 ' + amount : '未见明显差异', data.changed ? 'ready' : 'clear');
+    if (data.profile_note) { status.textContent += ' · ' + data.profile_note; }
     status.title = '统计首帧中差值超过 ' + data.threshold + '/255 的像素比例。';
     setTrace(data.traceUrl, cp);
     var spots = $('spots');

@@ -33,7 +33,7 @@ from psd_ae_parity import gui_adapter as ga
 
 KEYS = ("PHASE", "SAY", "NEXT", "STAGE", "TOTAL", "SCORE", "LABEL",
         "LAMP", "AEP", "REPORT", "LOG", "STRUCTURE",
-        "MODE", "FINISHED", "ERROR")
+        "MODE", "FINISHED", "ERROR", "SOURCE_DEPTH", "PROJECT_BPC")
 
 
 def normalize_mode(value: Any) -> str:
@@ -86,6 +86,10 @@ class StateMirror:
         elif kind in ("done", "error", "cancelled"):
             view = event.get("view") if kind == "done" else event
             view = view if isinstance(view, dict) else {}
+            depth = view.get("depth_info") or {}
+            if depth.get("project_bpc") == 16:
+                self.state["SOURCE_DEPTH"] = str(depth["source_depth"])
+                self.state["PROJECT_BPC"] = str(depth["project_bpc"])
             root = getattr(self, "workspace", None)
             if root and self.state.get("MODE") in ("native", "rebuild"):
                 view = dict(view)
@@ -104,7 +108,7 @@ class StateMirror:
                     # Publish the comparison contract before the panel sees FINISHED.
                     data = {"source": str(self.source), "source_stamp": self.source_stamp,
                             "project": view["final_aep_path"], "status": "saved",
-                            "mode": self.state["MODE"]}
+                            "mode": self.state["MODE"], **depth}
                     try:
                         (root / "04_Reports/result.json").write_text(json.dumps(data), encoding="utf8")
                     except OSError:
@@ -153,6 +157,8 @@ def _enhance_report(path: Path, psd: str, padding: int | None,
     lines = ["V3 原生导入报告", "", f"源文件：{psd}", f"子合成尺寸：{size}",
              f"结果：{'已保存工程' if project else '未保存可导入的工程'}"]
     if project:
+        if result.get("project_bpc") == 16:
+            lines.append("源 PSD 和工程为 16 位（16 bpc），补偿蒙版为 8 位，A/B 预览按 8 位比较。")
         lines.extend([f"工程：{project}", "请保留原 PSD 和输出目录中的素材。"])
     if error:
         lines.append(f"原因：{error}")
@@ -220,7 +226,22 @@ def _enhance_report(path: Path, psd: str, padding: int | None,
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _run_enhance(psd: str, padding: int | None, mirror: StateMirror, prepare_ab=False) -> None:
+def _align_headless_to_gui() -> str:
+    """Build the .aep with the same AE build as the GUI hosting the panel.
+
+    A project saved by a newer headless AE cannot be imported into an older
+    GUI AE. panel_windows resolves the real host and overrides the config's
+    pinned build; if detection fails, the configured build is left alone.
+    """
+    try:
+        from psd_ae_parity import panel_windows as windows
+        return windows.align_headless_to_gui()
+    except Exception:
+        return ""
+
+
+def _run_enhance(psd: str, padding: int | None, mirror: StateMirror, prepare_ab=False,
+                 *, align_note: str = "") -> None:
     started = time.monotonic()
     mirror.put_nowait({"type": "stage", "index": 1, "total": 2,
                        "say": "正在读取 PSD 并在后台搭建 AE 工程"})
@@ -263,6 +284,9 @@ def _run_enhance(psd: str, padding: int | None, mirror: StateMirror, prepare_ab=
         try:
             report = run_dir / "report.txt"
             _enhance_report(report, psd, padding, result, project, error)
+            if align_note and report.is_file():
+                with report.open("a", encoding="utf-8") as fh:
+                    fh.write(align_note + "\n")
         except OSError:
             report = (run_dir if workspace else out) / "result.json"
     log = (run_dir if workspace else out) / "build.log" if out else None
@@ -279,6 +303,9 @@ def _run_enhance(psd: str, padding: int | None, mirror: StateMirror, prepare_ab=
                 summary += f"和 {fit['tiles']} 个网点单元"
             if fit["skipped"]:
                 summary += f"，跳过 {fit['skipped']} 个"
+        if result.get("project_bpc") == 16:
+            summary = "工程 16 位（16 bpc）· 补偿蒙版 8 位 · " + summary
+            view["depth_info"] = result
         view.update(lamp="green", say="转换完成", next="点「导入工程」看看结果", structure=summary,
                     final_aep_path=_norm(project))
         mirror.put_nowait({"type": "done", "view": view})
@@ -307,8 +334,11 @@ def main(argv=None) -> int:
     mirror.workspace = args.workspace
     mirror.state["MODE"] = mode
     mirror.write()
+    # Each panel task has its own worker. Align before the adapter snapshots
+    # the environment for its CLI child, or enhance loads config in-process.
+    align_note = _align_headless_to_gui() if mode != "inspect" else ""
     if mode == "enhance":
-        _run_enhance(args.psd, args.fit_padding, mirror, args.prepare_ab)
+        _run_enhance(args.psd, args.fit_padding, mirror, args.prepare_ab, align_note=align_note)
         return 0
     if args.workspace and Path(args.psd).is_file():
         mirror.source = Path(args.psd).resolve()

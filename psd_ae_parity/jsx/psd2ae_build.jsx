@@ -19,8 +19,8 @@
 //      host=copy -> copy layer (same source, parented, Fill Opacity 0, opacity expr)
 //   X|comp|idx|style|inst|enabled|copy_name|copy_blend|factor|Match~1=v^Match~...
 //      effect-stack copy layer (plan B)
-// Layer styles can only be ADDED through menu commands; in -noui the menu table is
-// populated only after a first executeCommand(), so a throw-away warm-up runs first.
+// Adding layer styles through menus is supported by the AE 27 build path.
+// Other headless hosts can still use style groups already present on a layer.
 // W4 (pass-through): G|comp|order|name|matte_png = hidden group-mask layer of a
 // "distributed" pass-through group (see rebuild/plan.py). Each png becomes ONE footage
 // item inside ONE mask comp (named like the G row) - the single place to edit/move the
@@ -179,7 +179,7 @@ function setAny(prop, raw) {
     } catch (e0) { }
     prop.setValue(v);
 }
-// ---- W3: layer styles through menu commands (the only scripting route in AE 27) ----
+// ---- W3: layer style commands for the validated AE 27 menu path ----
 var STYLE_MENU = {
     dropShadow: ["\u6295\u5f71", "Drop Shadow", 9000], innerShadow: ["\u5185\u9634\u5f71", "Inner Shadow", 9001],
     outerGlow: ["\u5916\u53d1\u5149", "Outer Glow", 9002], innerGlow: ["\u5185\u53d1\u5149", "Inner Glow", 9003],
@@ -188,8 +188,10 @@ var STYLE_MENU = {
     frameFX: ["\u63cf\u8fb9", "Stroke", 9008]
 };
 var STYLE_IDS = null;
+var MENU_COMMANDS = parseInt(app.version, 10) === 27;
 function warmMenus(comp) {
-    // A first executeCommand() populates the -noui menu table (probe s2_probe3/5).
+    // In AE 24-26, command 2080 can terminate the -noui process.
+    if (!MENU_COMMANDS || STYLE_IDS) { return; }
     try {
         comp.openInViewer();
         var z = comp.layers.addSolid([0, 0, 0], "__warm__", 4, 4, 1);
@@ -213,6 +215,11 @@ function styleGroup(layer, kind) {
 function addStyle(layer, kind) {
     var g = styleGroup(layer, kind);
     if (g && g.enabled) { return g; }
+    if (g && g.canSetEnabled) {
+        g.enabled = true;
+        return g;
+    }
+    if (!STYLE_IDS || !STYLE_IDS[kind]) { throw new Error("headless style creation unavailable: " + kind); }
     var comp = layer.containingComp;
     try { comp.openInViewer(); } catch (e0) { }
     for (var i = 1; i <= comp.numLayers; i++) { try { comp.layer(i).selected = false; } catch (e1) { } }
@@ -445,6 +452,7 @@ function v3ApplyLayout(text, doc, r) {
     }
 }
 function v3Text(body, row, original, bounds, layout) {
+    if (!MENU_COMMANDS) { throw new Error("headless text conversion unavailable"); }
     var expected = decodeURIComponent(row[7]);
     original.copyToComp(body);
     body.openInViewer();
@@ -579,6 +587,9 @@ function v3OpacityGuards(host) {
 }
 function v3Upgrade(layer, row, styles, folder, placements, bounds, stripe, layout) {
     var name = decodeURIComponent(row[2]), id = row[1], c = layer.containingComp;
+    if (row[3] === "type" && !MENU_COMMANDS) {
+        w("V3 KEEP " + id + " headless text conversion unavailable"); return;
+    }
     var host = v3Host(layer, row);
     var registered=layer.width===c.width && layer.height===c.height;
     if (row[5]==="native") {
@@ -608,13 +619,24 @@ function v3Upgrade(layer, row, styles, folder, placements, bounds, stripe, layou
     }
     var useBands=false;
     for (var i = 0; i < styles.length; i++) {
-        var r = styles[i];
-        if (r[6] === "1" && !styleGroup(host, r[2]).canSetEnabled) {
+        var r = styles[i], g = styleGroup(host, r[2]);
+        if (r[6] === "1" && !g.canSetEnabled) {
             if (stripe && r[2]==="patternFill" && host===layer) {
                 styles=styles.slice(0,i).concat(styles.slice(i+1));
                 useBands=true; i--; continue;
             }
             w("V3 KEEP " + id + " cannot transfer " + r[2]); return;
+        }
+        if (!MENU_COMMANDS) {
+            if (r[5] === "copy" || !g.canSetEnabled) {
+                w("V3 KEEP " + id + " headless style creation unavailable: " + r[2]); return;
+            }
+            if (g.enabled !== (r[4] === "1")) {
+                w("V3 KEEP " + id + " imported style switch: " + r[2]); return;
+            }
+            if (r[2] === "patternFill" && r[8] && !styleGroup(host,"solidFill").canSetEnabled) {
+                w("V3 KEEP " + id + " headless style creation unavailable: solidFill"); return;
+            }
         }
     }
     var guards = styles.length ? v3OpacityGuards(host) : [];
@@ -667,7 +689,7 @@ function v3Upgrade(layer, row, styles, folder, placements, bounds, stripe, layou
     v3Styles(host, styles);
     for (i=0; i<styles.length; i++) {
         var paint=styles[i];
-        if (paint[2]==="patternFill" && paint[8] && !styleGroup(host,"solidFill").canSetEnabled) {
+        if (MENU_COMMANDS && paint[2]==="patternFill" && paint[8] && !styleGroup(host,"solidFill").canSetEnabled) {
             var avg=numList(paint[8]), overlay=addStyle(host,"solidFill");
             overlay.property("solidFill/color").setValue([avg[0],avg[1],avg[2],1]);
             overlay.property("solidFill/mode2").setValue(16); // Overlay
@@ -892,6 +914,9 @@ function v3HostStyles(host,row,styles) {
                 w("V3 KEEP "+row[1]+" imported style switch"); return;
             }
         } else {
+            if (!MENU_COMMANDS) {
+                w("V3 KEEP " + row[1] + " headless style creation unavailable: " + s[2]); return;
+            }
             // Leave pass-through blending on the original. Only the shadow
             // copies get isolated, with their fill set to zero.
             if (pass) { s[5]="copy"; }
@@ -1246,10 +1271,13 @@ function v3Import(rows, aepOut) {
     if (!rows.length || rows[0][0] !== "V3") { throw new Error("expected a native plan"); }
     var psd = new File(cfg("PSD")), io = new ImportOptions(psd);
     io.importAs = ImportAsType.COMP_CROPPED_LAYERS;
+    w("V3 IMPORT COMP_CROPPED_LAYERS");
     var root = app.project.importFile(io);
     if (!(root instanceof CompItem) || root.width !== Number(rows[0][1]) || root.height !== Number(rows[0][2])) {
         throw new Error("native composition does not match PSD");
     }
+    w("V3 IMPORTED items=" + app.project.numItems + " root=" + root.width + "x" + root.height +
+      " layers=" + root.numLayers);
     var folder = app.project.items.addFolder(root.name + " \u00b7 \u53ef\u7f16\u8f91\u5185\u5bb9");
     var layers = {}, styles = {}, resolved = {}, placements = [], hosts={}, boxes={}, stripes={}, patternMasks={}, layouts={}, i, j, item, r;
     for (i = 1; i <= app.project.numItems; i++) {
@@ -1284,11 +1312,15 @@ function v3Import(rows, aepOut) {
             styles[r[1]].push(r);
         }
     }
-    // Avoid the menu warm-up on the source composition (it creates a solid).
-    var scratch = app.project.items.addComp("__menu_init__", 16, 16, 1, 1, 25);
-    warmMenus(scratch);
-    scratch.remove();
-    w("V3 menu ids " + STYLE_IDS.dropShadow + "," + STYLE_IDS.outerGlow + "," + STYLE_IDS.frameFX);
+    if (MENU_COMMANDS) {
+        // Avoid the menu warm-up on the source composition (it creates a solid).
+        var scratch = app.project.items.addComp("__menu_init__", 16, 16, 1, 1, 25);
+        warmMenus(scratch);
+        scratch.remove();
+        w("V3 menu ids " + STYLE_IDS.dropShadow + "," + STYLE_IDS.outerGlow + "," + STYLE_IDS.frameFX);
+    } else {
+        w("V3 headless menus disabled; retain PSD text and imported styles");
+    }
     for (i = 1; i < rows.length; i++) {
         r = rows[i];
         if (r[0] !== "N") { continue; }
@@ -1340,7 +1372,9 @@ function v3Import(rows, aepOut) {
     psdLabelTree(root,w);
     root.openInViewer();
     if (new File(aepOut).exists) { throw new Error("output already exists"); }
+    if (cfg("BPC") === "16") { checkDepth("before_save"); }
     app.project.save(new File(aepOut));
+    w("SAVED " + aepOut);
     if (cfg("AB_DIR")) {
         w("AB start");
         v3PrepareComparison(root);
@@ -1348,6 +1382,12 @@ function v3Import(rows, aepOut) {
     }
     w("DONE");
 }
+function checkDepth(stage) {
+    var actual = app.project.bitsPerChannel;
+    w("BPC " + stage + "=" + actual);
+    if (actual !== 16) { throw new Error("BPC verification failed"); }
+}
+
 function MAIN() {
     OWNED = true;
     try { if (typeof app.beginSuppressDialogs === "function") { app.beginSuppressDialogs(); } } catch (e0) { }
@@ -1359,6 +1399,10 @@ function MAIN() {
         if ((new File(aepOut)).exists) { w("ERROR AEP_OUT already exists " + aepOut); return; }
         var rows = readPlan(planPath);
         w("PLAN rows=" + String(rows.length));
+        if (cfg("BPC") === "16") {
+            app.project.bitsPerChannel = 16;
+            checkDepth("actual");
+        }
         if (cfg("MODE") === "NATIVE_ENHANCE") { v3Import(rows, aepOut); return; }
 
         // W4: the C/L passes below ignore R rows, so scan them separately.
@@ -1467,9 +1511,11 @@ function MAIN() {
                 }
                 if (matteLayer) {
                     try { matteLayer.name = name + " MATTE"; } catch (em1) { }
-                    // Same position as the fill layer; no opacity / blend here.
-                    if (!setProp(matteLayer, "ADBE Position",
-                                 [num(r[5], 0), num(r[6], 0)])) { nPosFail++; }
+                    // Rebuild masks are exported in document coordinates. A smart
+                    // object's transformed center applies only to its content.
+                    var mattePos = kind === "precomp" && r[14] ?
+                        [comp.width / 2, comp.height / 2] : [num(r[5], 0), num(r[6], 0)];
+                    if (!setProp(matteLayer, "ADBE Position", mattePos)) { nPosFail++; }
                     var fillLayer = layer, matteOK = false;
                     // New API first; the legacy property needs the matte layer
                     // to sit directly above the fill layer (it does, because
@@ -1585,7 +1631,10 @@ function MAIN() {
         var nS = 0, nSFail = 0, nCopy = 0, nX = 0, nXFail = 0, nParam = 0, nParamFail = 0;
         var TAIL = {}, hasStyles = false;
         for (i = 0; i < rows.length; i++) { if (rows[i][0] === "S" || rows[i][0] === "X" || rows[i][0] === "F") { hasStyles = true; break; } }
-        if (hasStyles) { warmMenus(comps["1"]); w("STYLE_IDS dropShadow=" + String(STYLE_IDS.dropShadow) + " frameFX=" + String(STYLE_IDS.frameFX)); }
+        if (hasStyles) {
+            warmMenus(comps["1"]);
+            if (STYLE_IDS) { w("STYLE_IDS dropShadow=" + STYLE_IDS.dropShadow + " frameFX=" + STYLE_IDS.frameFX); }
+        }
         for (i = 0; i < rows.length; i++) {
             r = rows[i];
             if (r[0] !== "S" && r[0] !== "X" && r[0] !== "F") { continue; }
@@ -1596,13 +1645,17 @@ function MAIN() {
                 if (r[0] === "F") {
                     var fkv = kvList(dec(r[3]));
                     for (var fq = 0; fq < fkv.length; fq++) {
-                        if (fkv[fq][0] === "fillOpacity") { addStyle(ml, "dropShadow"); styleGroup(ml, "dropShadow").enabled = false; fillOpacityProp(ml).setValue(Number(fkv[fq][1])); }
+                        if (fkv[fq][0] === "fillOpacity") {
+                            if (MENU_COMMANDS || !ml.property("ADBE Layer Styles").enabled) { addStyle(ml, "dropShadow").enabled = false; }
+                            fillOpacityProp(ml).setValue(Number(fkv[fq][1]));
+                        }
                     }
                     continue;
                 }
                 if (r[0] === "S") {
                     var host = ml;
                     if (r[6] === "copy") {
+                        if (!STYLE_IDS) { throw new Error("headless style creation unavailable: " + r[3]); }
                         host = makeCopy(ml, dec(r[7]), TAIL[key]);
                         TAIL[key] = host;
                         nCopy++;
@@ -1687,6 +1740,7 @@ function MAIN() {
         w("ITEMS now=" + String(num(P(app.project, "numItems", 0), 0)));
         organizeGeneratedComps(comps["1"]);
         psdLabelTree(comps["1"],w,clipComps);
+        if (cfg("BPC") === "16") { checkDepth("before_save"); }
         app.project.save(new File(aepOut));
         w("SAVED " + aepOut);
         w("DONE");

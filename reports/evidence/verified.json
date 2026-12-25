@@ -1,0 +1,155 @@
+[
+  {
+    "case": "fe24",
+    "version": "24.4.1x2",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fe24/01_Project/冯宝宝-icon_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "ue24",
+    "version": "24.4.1x2",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/ue24/01_Project/UC app icon原始_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "fr24",
+    "version": "24.4.1x2",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fr24/01_Project/20261224_220234_d6797d38_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 18 个合成、43 层",
+    "score": 57,
+    "gt": 43.4947,
+    "mae": 20.7667,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "ur24",
+    "version": "24.4.1x2",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/ur24/01_Project/20261224_220136_f50381d3_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 28 个合成、102 层",
+    "score": 75,
+    "gt": 28.5357,
+    "mae": 16.579,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "dr24",
+    "version": "24.4.1x2",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/dr24/01_Project/20261224_220324_c05bc0cd_rebuild.aep",
+    "structure": "AE 里搭了 62 个合成、229 层",
+    "score": 99,
+    "gt": 0.5941,
+    "mae": 2.1491,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "fefix25",
+    "version": "25.0x53",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fefix25/01_Project/冯宝宝-icon_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "uefix25",
+    "version": "25.0x53",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/uefix25/01_Project/UC app icon原始_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "fr25",
+    "version": "25.0x53",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fr25/01_Project/20261224_215536_daffe3ca_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 18 个合成、43 层",
+    "score": 56,
+    "gt": 43.5383,
+    "mae": 20.7763,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "ur25",
+    "version": "25.0x53",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/ur25/01_Project/20261224_215432_0e193850_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 28 个合成、102 层",
+    "score": 75,
+    "gt": 28.5337,
+    "mae": 16.5789,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "dr25",
+    "version": "25.0x53",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/dr25/01_Project/20261224_215633_db7604f1_rebuild.aep",
+    "structure": "AE 里搭了 62 个合成、229 层",
+    "score": 99,
+    "gt": 0.5943,
+    "mae": 2.149,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "fe26",
+    "version": "26.5.3x9",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fe26/01_Project/冯宝宝-icon_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "ue26",
+    "version": "26.5.3x9",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/ue26/01_Project/UC app icon原始_V3.aep",
+    "structure": "工程 16 位（16 bpc）· 补偿蒙版 8 位 · 保留原尺寸",
+    "ab": true,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "fr26",
+    "version": "26.5.3x9",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/fr26/01_Project/20261224_220922_1c40e4da_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 18 个合成、43 层",
+    "score": 56,
+    "gt": 43.5184,
+    "mae": 20.7734,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "ur26",
+    "version": "26.5.3x9",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/ur26/01_Project/20261224_220822_d0ec55b5_rebuild.aep",
+    "structure": "工程 16 位（16 bpc）· PNG 素材 8 位 · AE 里搭了 28 个合成、102 层",
+    "score": 75,
+    "gt": 28.5337,
+    "mae": 16.5789,
+    "gui": true,
+    "reopened": 16
+  },
+  {
+    "case": "dr26",
+    "version": "26.5.3x9",
+    "aep": "C:/Users/tyliyanwang/PSD-Restore/PSD-Restore-v3.0.2/output/bpc-v5/dr26/01_Project/20261224_221013_b43c3f49_rebuild.aep",
+    "structure": "AE 里搭了 62 个合成、229 层",
+    "score": 99,
+    "gt": 0.5943,
+    "mae": 2.149,
+    "gui": true,
+    "reopened": 16
+  }
+]

@@ -1,0 +1,19 @@
+..........................................................................................ssss......................................................................s...............................................C:\Users\tyliyanwang\PSD-Restore\PSD-Restore-v3.0.2\psd_ae_parity\tests\test_panel.py:753: ResourceWarning: unclosed file <_io.BufferedReader name='C:\\Users\\tyliyanwang\\PSD-Restore\\PSD-Restore-v3.0.2\\psd_ae_parity\\装在AE面板.bat'>
+  raw = open(os.path.join(PKG, name), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\tyliyanwang\PSD-Restore\PSD-Restore-v3.0.2\psd_ae_parity\tests\test_panel.py:753: ResourceWarning: unclosed file <_io.BufferedReader name='C:\\Users\\tyliyanwang\\PSD-Restore\\PSD-Restore-v3.0.2\\psd_ae_parity\\panel_worker.bat'>
+  raw = open(os.path.join(PKG, name), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\tyliyanwang\PSD-Restore\PSD-Restore-v3.0.2\psd_ae_parity\tests\test_panel.py:753: ResourceWarning: unclosed file <_io.BufferedReader name='C:\\Users\\tyliyanwang\\PSD-Restore\\PSD-Restore-v3.0.2\\psd_ae_parity\\inspect.bat'>
+  raw = open(os.path.join(PKG, name), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\tyliyanwang\PSD-Restore\PSD-Restore-v3.0.2\psd_ae_parity\tests\test_panel.py:753: ResourceWarning: unclosed file <_io.BufferedReader name='C:\\Users\\tyliyanwang\\PSD-Restore\\PSD-Restore-v3.0.2\\psd_ae_parity\\repair.bat'>
+  raw = open(os.path.join(PKG, name), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+......................................................................................sssssssss.......................sss..........s......................................
+----------------------------------------------------------------------
+Ran 381 tests in 10.868s
+
+OK (skipped=18)
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=5 encoding='utf-8'>

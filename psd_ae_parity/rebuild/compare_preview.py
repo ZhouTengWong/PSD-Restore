@@ -162,8 +162,8 @@ def _overview(ae, peak):
 
 def make_preview(psd: Path, frame: Path, out: Path, *, alpha_mode=None) -> dict:
     source = PSDImage.open(psd, parse_limits=descriptor.LIMITS)
-    if not source.has_preview() or source.depth != 8 or source.color_mode.name != "RGB":
-        raise ValueError("需要含 Photoshop 合成预览的 8 位 RGB PSD。请保存兼容性预览。")
+    if not source.has_preview() or source.depth not in (8, 16) or source.color_mode.name != "RGB":
+        raise ValueError("需要含 Photoshop 合成预览的 8 位或 16 位 RGB PSD。请保存兼容性预览。")
     profile = source.image_resources.get_data(Resource.ICC_PROFILE)
     psd_image = source.topil(apply_icc=False)
     if psd_image.mode not in ("RGB", "RGBA"):
@@ -171,7 +171,16 @@ def make_preview(psd: Path, frame: Path, out: Path, *, alpha_mode=None) -> dict:
     a = np.asarray(psd_image)
     del psd_image
     b, ae_profile, associated = _frame(frame, alpha_mode)
-    if (profile or b"") != (ae_profile or b""):
+    # Only the 16-bit preview path allows untagged AE output with an
+    # embedded sRGB reference. Compare code values, never convert the PSD.
+    notes = {}
+    if source.depth == 16 and profile and not ae_profile:
+        import io
+        from PIL import ImageCms
+        name = ImageCms.getProfileName(ImageCms.ImageCmsProfile(io.BytesIO(profile)))
+        if "srgb" in name.lower().split():
+            notes["profile_note"] = "AE 首帧无 ICC 标签，按 sRGB 对照（8 位预览）"
+    if not notes and (profile or b"") != (ae_profile or b""):
         raise ValueError("PSD 和 AE 的 ICC 色彩配置不一致。请使用相同的色彩配置。")
     peak = _difference(a, b, associated)
     height, width = peak.shape
@@ -197,4 +206,4 @@ def make_preview(psd: Path, frame: Path, out: Path, *, alpha_mode=None) -> dict:
         ae_crop.save(out / f"{index}-ae.png", **options)
         _overview(ae_crop, peak[crop]).save(out / f"{index}-diff.png", **options)
     return dict(width=width, height=height, changed=int(np.count_nonzero(peak > THRESHOLD)),
-                total=peak.size, threshold=THRESHOLD, regions=regions)
+                total=peak.size, threshold=THRESHOLD, regions=regions, **notes)

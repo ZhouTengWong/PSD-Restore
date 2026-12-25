@@ -49,6 +49,9 @@ def _cached(folder):
 
 
 def _render(aep, stem, folder):
+    # Cache misses run in a separate CEP child, outside gui_worker.
+    from ..panel_windows import align_headless_to_gui
+    align_headless_to_gui()
     from .compare_frame import render_frame
     try:
         return render_frame(aep, stem, folder)

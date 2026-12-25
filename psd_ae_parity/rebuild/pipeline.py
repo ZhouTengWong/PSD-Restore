@@ -171,6 +171,10 @@ def run_rebuild(psd: str, out_root: str, cfg: Dict[str, Any], *,
     scene_dir = os.path.join(run_dir, "probe", "extract")
     try:
         scene = rb_extract.extract(psd, scene_dir)
+        doc = scene.get("document") or {}
+        if doc.get("depth") == 16 and doc.get("color_mode") == "RGB":
+            report.update(source_depth=16, requested_bpc=16, precision_mode="raster_8bit",
+                          raster_asset_bpc=8)
         report["steps"].append({"step": "extract", "ok": True,
                                 "summary": scene.get("summary"),
                                 "problems": len(scene.get("problems") or [])})
@@ -220,7 +224,8 @@ def run_rebuild(psd: str, out_root: str, cfg: Dict[str, Any], *,
         return finish("BUILD_FAILED", error="headless AE session failed: %r" % exc)
     try:
         res = head.run("psd2ae_build.jsx",
-                       {"PLAN_PATH": _abs(stats["plan_path"]), "AEP_OUT": _abs(aep),
+                       {**({"BPC": 16} if report.get("requested_bpc") == 16 else {}),
+                        "PLAN_PATH": _abs(stats["plan_path"]), "AEP_OUT": _abs(aep),
                         "STRICT": "0", "LOG": _abs(build_log), "TAG": "build",
                         "RUN_ID": run_id}, "build", _abs(build_log))
         log_text = res.get("log_text") or ""
@@ -238,6 +243,10 @@ def run_rebuild(psd: str, out_root: str, cfg: Dict[str, Any], *,
             why = (res.get("error") or (errs[-1] if errs else "")
                    or ("no build log written" if not log_text else "build did not finish"))
             return finish("BUILD_FAILED", error=why)
+        if report.get("requested_bpc") == 16:
+            from .bpc import verify_depth
+            if not verify_depth(report, log_text.splitlines()):
+                return finish("BUILD_FAILED", error="未确认 AE 工程位深为 16 位")
         report["final_aep"] = _abs(aep)
         if skip_render:
             return finish("REBUILT__RENDER_SKIPPED")
@@ -278,7 +287,7 @@ def cli_summary(report: Dict[str, Any]) -> Dict[str, Any]:
     """The single JSON object printed on stdout (parsed once by gui_adapter)."""
     keys = ("verdict", "exit_code", "run_dir", "report", "final_aep", "log", "error",
             "passthrough", "frame", "truth", "metrics", "score_0_100",
-            "critical")
+            "critical", "source_depth", "requested_bpc", "project_bpc", "precision_mode", "raster_asset_bpc")
     out = {k: report.get(k) for k in keys if report.get(k) is not None}
     plan = report.get("plan") or {}
     if plan:

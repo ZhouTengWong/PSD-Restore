@@ -9,6 +9,10 @@ import os
 import shutil
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from psd_tools.psd import descriptor as d
 
 import numpy as np
 from PIL import Image
@@ -16,6 +20,33 @@ from PIL import Image
 from psd_ae_parity.rebuild import extract as ex
 
 SAMPLE_PSD = os.environ.get("PSP_REBUILD_SAMPLE_PSD", "output/test_inputs/extract.psd")
+
+
+class LevelsDescriptorTest(unittest.TestCase):
+    def extract(self, *edits):
+        blocks = Mock()
+        blocks.get_data.return_value = {"filterFX": {"filterFXList": [
+            {"filterID": d.Integer(int.from_bytes(b"Lvls", "big")),
+             "Fltr": d.Descriptor({b"Adjs": d.List([a])})} for a in edits]}}
+        return ex.extract_smart_filters(SimpleNamespace(tagged_blocks=blocks))["filters"]
+
+    def test_composite_defaults(self):
+        for black in (63, 89):
+            adj = d.Descriptor({b"Chnl": d.Reference([d.EnumeratedReference(enum=b"Cmps")]),
+                                b"Inpt": d.List([d.Integer(black), d.Integer(255)])})
+            f, = self.extract(adj)
+            self.assertEqual(f["type"], "levels")
+            self.assertEqual(f["params"]["adjs"], [
+                dict(channel="Cmps", input=[black, 255], gamma=1, output=[0, 255])])
+
+    def test_explicit_values_and_malformed_sibling(self):
+        bad, good = self.extract(d.Descriptor({b"Inpt": d.Integer(1)}), d.Descriptor({
+            b"Chnl": d.Reference([d.EnumeratedReference(enum=b"Rd  ")]),
+            b"Inpt": d.List([d.Integer(5), d.Integer(200)]), b"Gmm ": d.Double(1.5),
+            b"Otpt": d.List([d.Integer(12), d.Integer(220)])}))
+        self.assertEqual(bad["params"]["adjs"][0]["input"], [])
+        self.assertEqual(good["params"]["adjs"], [
+            dict(channel="Rd", input=[5, 200], gamma=1.5, output=[12, 220])])
 
 
 class BleedSyntheticTest(unittest.TestCase):

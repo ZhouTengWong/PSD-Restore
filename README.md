@@ -9,3 +9,11 @@ Windows 版本已在 After Effects 2027 验证。使用 GitHub Releases 中的 W
 - [转换规则](psd_ae_parity/rebuild/NATIVE_ENHANCE.md)
 
 运行离线回归的命令为 `python -m unittest discover -s psd_ae_parity/tests`。部分本地样稿和 AE 验证需要独立环境。
+
+## 3.0.3 · 2026-12-25 兼容性小更新
+
+在 `v3.0.2` 基础上做的兼容性小更新，现作为 `3.0.3` 发布：支持 After Effects 2024 / 2025 / 2026、后台宿主版本自动对齐、16 位 PSD 生成 16 bpc 工程与导入位深策略，并修复剪贴可见性、蒙版坐标和色阶智能滤镜还原。
+
+- [更新报告](UPDATE_REPORT.md)（面向使用者）
+- [适配报告](ADAPTATION_REPORT.md)（面向技术审阅）
+- [五轮历史报告与验收证据](reports/)

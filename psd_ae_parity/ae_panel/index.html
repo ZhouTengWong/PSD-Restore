@@ -45,6 +45,12 @@
       <div id="structure" class="hint"></div>
       <div id="next" class="hint"></div>
     </div>
+    <div id="depthChoice" role="group" aria-label="工程位深" hidden>
+      <p>当前工程为 8 位。切换到 16 位会影响整个工程，包括已有合成和效果。</p>
+      <button type="button" id="depthSwitch" class="primary">切换为 16 位并导入</button>
+      <button type="button" id="depthKeep">保持当前位深导入</button>
+      <button type="button" id="depthCancel">取消</button>
+    </div>
     <div id="resultActions" class="actions" hidden>
       <button type="button" id="compare" aria-expanded="false" aria-controls="comparison" title="对照转换工程的首帧" hidden><svg aria-hidden="true" viewBox="0 0 18 18"><path d="M7 3H2v12h5M11 3h5v12h-5M9 1v16"/><path fill="currentColor" stroke="none" d="M11 5h3v8h-3z"/></svg>对照 PSD</button>
       <button type="button" id="openReport" hidden>转换报告</button>

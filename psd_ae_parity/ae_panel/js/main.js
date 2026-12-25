@@ -27,6 +27,7 @@
   var psdPath = null, running = false, importing = false, syncing = false;
   var fittingActive = false, labeling = false, imported = false;
   var timer = null, worker = null;
+  var depth16 = false;
   var lastAep = '', lastReport = '', lastLog = '';
 
   // Read only the CEP host theme. Opening the panel never calls AE scripting.
@@ -85,8 +86,7 @@
   }
 
   /* ---- 导入工程：把做好的 .aep 放进用户此刻已打开的 AE 工程 -------------
-   * 只在 AE 里执行 jsx/import_aep.jsx 的 psdImportAep()，它只调
-   * importFile，不新建、不打开、不保存、不关闭任何工程。 */
+   * 16 位源在导入前核对工程位深，不新建、不打开、不保存、不关闭任何工程。 */
   function stripExt(name) { return String(name || '').replace(/\.[^.\\\/]*$/, ''); }
 
   /* 只放 ASCII，其余转成 \uXXXX，传给 AE 时不会被编码搞坏 */
@@ -147,14 +147,57 @@
       }
       var stem = stripExt(String(psdPath || lastAep).replace(/^.*[\\/]/, ''));
       var marker = cutDir(cfg.statePath, true) + 'import.json';
-      var at = Date.now();
-      fs.writeFileSync(marker, JSON.stringify({ status: 'pending', at: at }), 'utf8');
+      var at, snapshot, notice;
       var call = code + '\npsdImportTracked(' + jsxString(lastAep) + ',' + jsxString(stem) + ');';
       importing = true;
       refreshConversionControls();
       $('next').textContent = '';
-      say('正在导入当前工程…');
-      host.evalScript(call, function (r) {
+      function stop(message) {
+        importing = false;
+        refreshConversionControls();
+        say(message);
+      }
+      function submit(change) {
+        try {
+          if (snapshot) {
+            $('depthChoice').hidden = true;
+            $('working').hidden = false;
+            call = code + '\npsdDepthImport(' + jsxString(lastAep) + ',' + jsxString(stem) +
+              ',' + jsxString(snapshot) + ',' + (change ? 'true' : 'false') + ');';
+          }
+          at = Date.now();
+          fs.writeFileSync(marker, JSON.stringify({ status: 'pending', at: at }), 'utf8');
+          say('正在导入当前工程…');
+          host.evalScript(call, finishImport);
+        } catch (e) { stop('未能完成导入，请检查当前工程。'); }
+      }
+      function selectDepth(value) {
+        snapshot = String(value || '');
+        var parts = snapshot.split('|');
+        if (!/^DEPTH\|(8|16|32)\|(empty|busy)\|/.test(snapshot)) {
+          stop('无法读取工程位深，请检查当前工程后重试。');
+          return;
+        }
+        if (parts[1] !== '8' || parts[2] === 'empty') {
+          submit(parts[1] === '8');
+          return;
+        }
+        say('请选择导入位深');
+        $('working').hidden = true;
+        $('depthChoice').hidden = false;
+        $('depthSwitch').onclick = function () { submit(true); };
+        $('depthKeep').onclick = function () { submit(false); };
+        $('depthCancel').onclick = function () {
+          $('depthChoice').hidden = true;
+          stop('已取消导入，当前工程未改动。');
+        };
+      }
+      function finishImport(r) {
+        if (snapshot) {
+          var fields = String(r || '').split('|');
+          notice = fields.shift();
+          r = fields.join('|');
+        }
         var reply = String(r || ''), split = reply.indexOf('|');
         var prefix = split < 0 ? '?' : reply.slice(0, split);
         var m = importMessage(reply.slice(split + 1));
@@ -167,10 +210,22 @@
           }
         } catch (ignored) {} // Unknown import state keeps the whole folder.
         say(m.say, m.ok ? 'success' : 'error');
-        $('next').textContent = m.next;
+        var notes = {
+          switched: '当前工程已切换到 16 位深度（16 bpc）。',
+          '32': '当前工程为更高精度的 32 位，已保留。',
+          '8': '当前工程仍为 8 位。',
+          changed: '当前工程已变化，请重新导入。',
+          rollback_failed: '位深未能恢复，请检查当前工程设置。'
+        };
+        $('next').textContent = (notes[notice] || '') + m.next;
         importing = false;
         refreshConversionControls();
-      });
+      }
+      if (depth16) {
+        say('正在检查当前工程位深…');
+        host.evalScript(code + '\npsdDepthSnapshot();', selectDepth);
+      }
+      else { submit(false); }
     } catch (e) {
       say('未能完成导入', 'error');
       importing = false;
@@ -516,6 +571,7 @@
   function clearConversionResult() {
     if (window.psdCompare) { window.psdCompare.reset(); }
     imported = false;
+    depth16 = false;
     lastAep = '';
     lastReport = '';
     lastLog = '';
@@ -531,6 +587,7 @@
     if (s.FINISHED === '1') {
       var failed = s.PHASE !== 'result' || s.LAMP === 'red';
       lastAep = failed ? '' : (s.AEP || '');
+      depth16 = s.PROJECT_BPC === '16' && s.SOURCE_DEPTH === '16';
       lastReport = s.REPORT || '';
       lastLog = failed ? (s.LOG || '') : '';
       $('structure').textContent = s.STRUCTURE || '';

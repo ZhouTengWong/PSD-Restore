@@ -362,7 +362,7 @@ def _sha(path: str) -> str:
 
 def _smart_assets(src: str, out_dir: str, key: str
                   ) -> Tuple[List[Dict[str, Any]], Tuple[int, int], List[str]]:
-    """Leaf layers of an embedded source as doc-sized PNGs (bottom -> top)."""
+    """Embedded scene tree with document-sized assets (bottom -> top)."""
     notes: List[str] = []
     ext = os.path.splitext(src)[1].lower()
     layers: List[Dict[str, Any]] = []
@@ -370,36 +370,41 @@ def _smart_assets(src: str, out_dir: str, key: str
         from psd_tools import PSDImage
         doc = PSDImage.open(src)
         W, H = int(doc.width), int(doc.height)
-        desc = list(doc.descendants())
-        for i, lyr in enumerate(desc):
+        from .extract import ADJUSTMENT_KINDS, export_mask, extract_adjustment
+
+        # A group can itself be the (hidden) clipping base. Never flatten
+        # descendants into siblings before resolving their clipping stacks.
+        by_layer = {id(doc): layers}
+        for i, lyr in enumerate(doc.descendants()):
+            stem = os.path.abspath(os.path.join(out_dir, "smart_%s_%02d" % (key[:10], i)))
+            node = dict(name=lyr.name, kind=lyr.kind, opacity=int(lyr.opacity),
+                        blend_mode=lyr.blend_mode.name.lower(), clipping=bool(lyr.clipping),
+                        effective_visible=bool(lyr.is_visible()), is_group=lyr.is_group())
+            by_layer[id(lyr.parent)].append(node)
+            node["mask"] = export_mask(lyr, (W, H), stem + "_mask.png")
             if lyr.is_group():
+                by_layer[id(lyr)] = node["children"] = []
                 continue
-            img, how = None, "topil"
+            if lyr.kind in ADJUSTMENT_KINDS:
+                node["adjustment"] = extract_adjustment(lyr)
+                continue
             try:
                 img = lyr.topil()
             except Exception:
                 img = None
             if img is None:
                 try:
-                    img = lyr.composite()  # vector shape layers carry no raster data
-                    how = "composite"
+                    img = lyr.composite()
+                    notes.append("embedded layer %r: composite fallback" % lyr.name)
+                    # composite already includes its mask.
+                    node["mask"] = None
                 except Exception as exc:
                     notes.append("embedded layer %r unreadable: %s" % (lyr.name, exc))
-                    continue
-            if img is None:
-                continue
             canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            canvas.paste(img.convert("RGBA"), (int(lyr.bbox[0]), int(lyr.bbox[1])))
-            png = os.path.join(out_dir, "smart_%s_%02d.png" % (key[:10], i))
-            canvas.save(png)
-            layers.append({"name": lyr.name, "png": png, "opacity": int(lyr.opacity),
-                           "blend": str(getattr(lyr.blend_mode, "name", "NORMAL")),
-                           "visible": bool(lyr.is_visible()), "how": how})
-            if how == "composite":
-                notes.append("embedded layer %r has no raster data: psd-tools composite() used"
-                             % lyr.name)
-        if any(l2.is_group() for l2 in desc):
-            notes.append("embedded groups flattened into one nested comp")
+            if img is not None:
+                canvas.paste(img.convert("RGBA"), (int(lyr.bbox[0]), int(lyr.bbox[1])))
+            canvas.save(stem + ".png")
+            node["pixels"] = {"file": stem + ".png"}
         return layers, (W, H), notes
     im = Image.open(src)
     if getattr(im, "n_frames", 1) > 1:
@@ -408,12 +413,29 @@ def _smart_assets(src: str, out_dir: str, key: str
     rgba = im.convert("RGBA")
     png = os.path.join(out_dir, "smart_%s_00.png" % key[:10])
     rgba.save(png)
-    layers.append({"name": os.path.basename(src), "png": png, "opacity": 255,
-                   "blend": "NORMAL", "visible": True, "how": "image"})
+    layers.append(dict(name=os.path.basename(src), pixels={"file": os.path.abspath(png)},
+                       kind="pixel", opacity=255, blend_mode="normal", effective_visible=True))
     return layers, rgba.size, notes
 
 
 # --------------------------------------------------------------------------- planner
+def _levels_values(edit: Dict[str, Any]) -> Optional[str]:
+    def pair(v):
+        return (isinstance(v, list) and len(v) == 2
+                and all(type(x) in (float, int) and 0 <= x <= 255 for x in v))
+
+    inp, gamma, output = edit.get("input"), edit.get("gamma"), edit.get("output")
+    if (not pair(inp) or inp[0] >= inp[1] or not pair(output)
+            or type(gamma) not in (float, int) or not 0.1 <= gamma <= 10):
+        return None
+    values = ["3=" + _f(inp[0] / 255, 9), "4=" + _f(inp[1] / 255, 9)]
+    if gamma != 1:
+        values.append("5=" + _f(gamma, 9))
+    if output != [0, 255]:
+        values.extend(["6=" + _f(output[0] / 255, 9), "7=" + _f(output[1] / 255, 9)])
+    return ";".join(values)
+
+
 def smart_filter_rows(sf: Optional[Dict[str, Any]], order: str = "stored_first"
                       ) -> Dict[str, Any]:
     """Map scene smart_filters to AE effect rows (A rows on the nested-comp layer).
@@ -450,6 +472,21 @@ def smart_filter_rows(sf: Optional[Dict[str, Any]], order: str = "stored_first"
                                     "1" if p.get("colorize") else "0")})
             if p.get("colorize"):
                 out["notes"].append("hue/sat colorize values NOT mapped")
+        elif f.get("type") == "levels":
+            edits = p.get("adjs") if isinstance(p, dict) else None
+            if not isinstance(edits, list) or not edits or not all(isinstance(a, dict) for a in edits):
+                out["notes"].append("Lvls malformed Adjs not mapped")
+                continue
+            channels = [a.get("channel") for a in edits]
+            if channels != ["Cmps"]:
+                out["notes"].append("Lvls unsupported channels %r not mapped" % channels)
+                continue
+            values = _levels_values(edits[0])
+            if values is None:
+                out["notes"].append("Lvls malformed Inpt/Gmm/Otpt not mapped")
+                continue
+            out["rows"].append({"match": "ADBE Easy Levels2", "enabled": on,
+                                "name": name, "params": values})
         elif f.get("type") == "gaussian_blur":
             out["rows"].append({"match": "ADBE Gaussian Blur 2", "enabled": on, "name": name,
                                 "params": "1=%s;3=1" % _f(p.get("radius") or 0)})
@@ -493,6 +530,7 @@ class _Planner:
         self.rows: Dict[int, List[List[str]]] = {}
         self.extra: List[Tuple[Any, ...]] = []
         self.notes: List[str] = []
+        self.embedded_id = 0
         self.smart_cache: Dict[str, Tuple[int, Tuple[int, int]]] = {}
         self.counts = {"styles_main": 0, "styles_copy": 0, "fx_copies": 0,
                        "mattes": 0, "adjustments": 0, "clip_comps": 0,
@@ -751,10 +789,22 @@ class _Planner:
         sid = self.new_comp(str(so.get("filename") or "smart"), size[0], size[1], parent,
                             depth + 1)
         self.counts["smart_comps"] += 1
-        for lyr in layers:  # bottom -> top
-            self.add_row(sid, lyr["name"], png=lyr["png"], x=size[0] / 2.0, y=size[1] / 2.0,
-                         opacity=lyr["opacity"], blend="BlendMode." + lyr["blend"],
-                         enabled=lyr["visible"], kind="footage")
+        # Local PSD ids may repeat across documents. Reserve negative ids
+        # for embedded rows and matte filenames. Filters apply to the host.
+        def assign_ids(nodes):
+            for node in nodes:
+                self.embedded_id -= 1
+                node["id"] = self.embedded_id
+                assign_ids(node.get("children", []))
+
+        assign_ids(layers)
+        saved = self.W, self.H, self.include
+        try:
+            self.W, self.H = size
+            self.include = None
+            self.walk(layers, sid, depth + 1)
+        finally:
+            self.W, self.H, self.include = saved
         self.smart_cache[key] = (sid, (int(size[0]), int(size[1])))
         return self.smart_cache[key]
 

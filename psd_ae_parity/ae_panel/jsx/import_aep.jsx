@@ -8,7 +8,10 @@
  *   ERR_NO_FILE|<path>                     the .aep is not on disk
  *   ERR_IMPORT|<message>                   AE refused the import
  *
- * It imports and organizes only the new items. It never opens, creates,
+ * psdDepthSnapshot reads project depth only for a 16-bit source.
+ * psdDepthImport rechecks the snapshot, optionally switches 8 to 16,
+ * restores depth on failure and wraps the unchanged tracked reply.
+ * The legacy entry point imports and organizes only the new items. It never opens, creates,
  * saves or closes a project, and never touches the render queue.
  */
 function psdImportAep(aepPath, wantedName) {
@@ -112,4 +115,39 @@ function psdImportTracked(aepPath, wantedName) {
     prefix = encodeURIComponent(current ? current.fsName : "");
   } catch (readErr) {}
   return prefix + "|" + psdImportAep(aepPath, wantedName);
+}
+
+function psdDepthSnapshot() {
+  try {
+    var p = app.project, depth = p.bitsPerChannel, blank = false, token = "?";
+    try {
+      var file = p.file;
+      token = (file ? encodeURIComponent(file.fsName) : "") + ":" + p.revision;
+      blank = file === null && p.numItems === 0 && p.rootFolder.numItems === 0;
+    } catch (unknown) {}
+    return "DEPTH|" + depth + "|" + (blank ? "empty" : "busy") + "|" + token;
+  } catch (e) { return "ERR_NO_PROJECT|"; }
+}
+
+function psdDepthImport(path, name, snapshot, change) {
+  if (snapshot !== psdDepthSnapshot()) { return "changed|?|ERR_IMPORT|PROJECT_CHANGED"; }
+  var p = app.project, switched = false, result, original = p.bitsPerChannel;
+  try {
+    if (change && original === 8) {
+      switched = true;
+      p.bitsPerChannel = 16;
+      if (p.bitsPerChannel !== 16) { throw new Error("BPC_SET_FAILED"); }
+    }
+    result = psdImportTracked(path, name);
+    if (/^[^|]*\|OK(_UNNAMED)?\|/.test(result)) {
+      return (switched ? "switched" : String(original)) + "|" + result;
+    }
+  } catch (e) { result = "?|ERR_IMPORT|" + String(e); }
+  if (switched) {
+    try {
+      p.bitsPerChannel = original;
+      if (p.bitsPerChannel !== original) { throw new Error("BPC_RESET_FAILED"); }
+    } catch (rollback) { return "rollback_failed|" + result; }
+  }
+  return "failed|" + result;
 }

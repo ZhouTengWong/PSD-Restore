@@ -291,7 +291,7 @@ class GuiAdapter:
         cfg = _read_json(cfg_path)
         if not cfg:
             return False, False
-        ae = str((cfg.get("env") or {}).get("afterfx_path") or "")
+        ae = os.environ.get("PSP_ENV_AFTERFX_PATH") or str((cfg.get("env") or {}).get("afterfx_path") or "")
         return True, bool(ae) and os.path.isfile(ae)
 
     def _run_dirs(self, runs_root: str) -> List[str]:
@@ -423,7 +423,12 @@ class GuiAdapter:
         if isinstance(data.get("score_0_100"), (int, float)):
             score = int(data["score_0_100"])
         lamp = "green" if verdict == "REBUILT" else "yellow"
-        return make(verdict, lamp, score_0_100=score, score_label=score_label(score),
+        extra = {}
+        if data.get("project_bpc") == 16:
+            structure = "工程 16 位（16 bpc）· PNG 素材 8 位 · " + structure
+            extra["depth_info"] = {k: data[k] for k in (
+                "source_depth", "requested_bpc", "project_bpc", "precision_mode", "raster_asset_bpc")}
+        return make(verdict, lamp, score_0_100=score, score_label=score_label(score), **extra,
                     final_aep_path=_norm(aep),
                     report_path=report, log_path=log, structure=structure)
 

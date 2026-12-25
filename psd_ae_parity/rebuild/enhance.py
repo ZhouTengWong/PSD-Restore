@@ -398,14 +398,16 @@ def _separate_masks(source, nodes, ids, rows, out, report):
 def prepare(psd, out):
     """Read source geometry/metadata only. AE keeps all unmatched objects intact."""
     source = PSDImage.open(psd, parse_limits=descriptor.LIMITS)
-    if source.depth != 8 or source.color_mode.name != "RGB":
-        raise ValueError("V3 支持 RGB 颜色、8 位通道的分层 PSD。")
+    if source.depth not in (8, 16) or source.color_mode.name != "RGB":
+        raise ValueError("V3 支持 RGB 颜色、8 位或 16 位通道的分层 PSD。")
     doc = extract.extract_document(source, str(out))
     nodes = list(source.descendants())
     names = Counter(node.name for node in nodes)
     ids = Counter(node.layer_id for node in nodes)
     rows = [["V3", *doc["canvas"]]]
     report = {"source": str(psd), "candidates": [], "retained": []}
+    if source.depth == 16:
+        report.update(source_depth=16, requested_bpc=16, precision_mode="native_with_8bit_mattes")
     tiles = {r[1]: r for r in _clipped_patterns(nodes, doc, names)}
     groups = {id(clip): group for group in nodes if group.kind == "group"
               for clip in group.clip_layers if clip.kind in ("huesaturation", "brightnesscontrast")}
@@ -546,6 +548,7 @@ def enhance(psd, out, allow_ae=False, fit_padding=None, *, prepare_ab=False, wor
         def build(extra):
             return head.run("psd2ae_build.jsx", {
                 **extra,
+                **({"BPC": 16} if report.get("source_depth") == 16 else {}),
                 "MODE": "NATIVE_ENHANCE", "PSD": psd.as_posix(), "AEP_OUT": aep.as_posix(),
                 "PLAN_PATH": (assets / "native_plan.txt").as_posix(), "LOG": log.as_posix(),
                 "FIT_PADDING": fit_padding,
@@ -588,6 +591,11 @@ def enhance(psd, out, allow_ae=False, fit_padding=None, *, prepare_ab=False, wor
         ok = (res.get("done") and not res.get("isolation_abort") and res.get("gui_unchanged") and
               res.get("returncode") == 0 and aep.exists() and not res.get("missing_pids"))
         ok = ok and (fit_padding is None or "fit" in report)
+        if report.get("requested_bpc") == 16:
+            from .bpc import verify_depth
+            ok = verify_depth(report, lines) and ok
+            if "project_bpc" not in report and not report["host"].get("error"):
+                report["host"]["error"] = "未确认 AE 工程位深为 16 位"
         report["status"] = "saved" if ok else "failed"
         if ok:
             report["project"] = str(aep)
