@@ -30,6 +30,12 @@
 // (Set Matte reads the referenced layer's source and ignores its transform, so the
 // mask comp is what makes a moved mask reach every user - W4 edit probe.)
 // Set Matte references are re-verified by index before saving.
+// Clip mattes: Z|comp|consumer_idx|source_idx|L|M|E[|outline_png] binds every PS
+// clipping layer (consumer) to ONE base with setTrackMatte(base, ALPHA), AE 23.0+.
+// L = the base layer itself; M = legacy mask-only footage; E = an outline footage
+// whose alpha is base alpha x pixel mask (the real PS clipping outline). A matte
+// source's own track matte is ignored by AE, so E must be a separate hidden layer.
+// No precomp / copy / parent is added; the base keeps its original visibility.
 // W4: an optional 2-field R row carries the percent-encoded reference PNG
 // path. It is scanned separately from the C/L passes and imported as the
 // locked topmost layer of comp 1, visible only when STRICT=1.
@@ -189,6 +195,10 @@ var STYLE_MENU = {
 };
 var STYLE_IDS = null;
 var MENU_COMMANDS = parseInt(app.version, 10) === 27;
+// AVLayer.setTrackMatte() / trackMatteLayer: added in After Effects 23.0.
+// Before 23.0 the legacy trackMatteType property can only use the layer
+// directly above; shared, order-independent clip mattes must fail closed.
+var HAS_TRACK_MATTE_API = parseFloat(app.version) >= 23;
 function warmMenus(comp) {
     // In AE 24-26, command 2080 can terminate the -noui process.
     if (!MENU_COMMANDS || STYLE_IDS) { return; }
@@ -1101,15 +1111,27 @@ function v3Dots(c, raw, folder) {
 }
 function v3ClipPattern(root,r,folder) {
     var group=decodeURIComponent(r[4]),name=decodeURIComponent(r[2]),host=null,i,j;
-    for(i=1;i<=app.project.numItems;i++){
-        var c=app.project.item(i);
-        if(!(c instanceof CompItem))continue;
-        for(j=1;j<=c.numLayers;j++){
-            var l=c.layer(j);
-            if(l.name===name){w("V3 KEEP "+r[1]+" existing clip");return;}
-            if(l.name===group && l.source instanceof CompItem && l.source.name===group){
-                if(host){w("V3 KEEP "+r[1]+" ambiguous clip");return;}
-                host=l;
+    if (r.length > 13) {
+        // Resolve the host group by address. A clipped layer may share its
+        // name with a copy outside this clipping group, so a name is not a
+        // unique identity and must not decide which layer is rebuilt.
+        var row=["K",r[1]];
+        for(i=13;i<r.length;i++){row.push(r[i]);}
+        host=v3Resolve(root,row,null);
+        if(!host || !(host.source instanceof CompItem) || host.source.name!==group){
+            w("V3 KEEP "+r[1]+" clip address unmatched");return;
+        }
+    } else {
+        for(i=1;i<=app.project.numItems;i++){
+            var c=app.project.item(i);
+            if(!(c instanceof CompItem))continue;
+            for(j=1;j<=c.numLayers;j++){
+                var l=c.layer(j);
+                if(l.name===name){w("V3 KEEP "+r[1]+" existing clip");return;}
+                if(l.name===group && l.source instanceof CompItem && l.source.name===group){
+                    if(host){w("V3 KEEP "+r[1]+" ambiguous clip");return;}
+                    host=l;
+                }
             }
         }
     }
@@ -1267,6 +1289,208 @@ function v3PrepareComparison(root) {
         w("AB skipped "+String(e));
     }
 }
+// ---- Clip-matte flattening of Adobe's native clip-group precomps (AE 23.0+) ----
+// Adobe imports a PS clipping group as a nested precomp whose layers carry
+// Preserve Underlying Transparency. For the ordinary case we put those layers
+// back into the parent comp, bind every clipped layer to ONE base layer with
+// setTrackMatte(base, ALPHA), and keep the base's original visibility.
+// Anything that cannot be proven safe stays as Adobe imported it, with a
+// recorded reason - no guessed binding, no copy, no parent, no extra group.
+// CompItem.usedIn holds the PARENT COMP, not the layer instance (AE scripting
+// model); the layer must be looked up by source inside that comp.
+function v3ClipGroupInstance(body) {
+    var parent, i, hits = 0, layer = null;
+    if (!body.usedIn || body.usedIn.length !== 1) { return null; }
+    parent = body.usedIn[0];
+    if (!(parent instanceof CompItem)) { return null; }
+    for (i = 1; i <= parent.numLayers; i++) {
+        if (parent.layer(i).source === body) { hits++; layer = parent.layer(i); }
+    }
+    return hits === 1 ? layer : null;
+}
+// "ADBE Layer Styles" always exposes 11 slots, even on a layer with no styles.
+// numProperties is NOT an active-style test; each slot's enabled flag is.
+function v3ActiveStyles(layer) {
+    var g, k;
+    try { g = layer.property("ADBE Layer Styles"); } catch (e) { return 0; }
+    if (!g) { return 0; }
+    for (k = 1; k <= g.numProperties; k++) {
+        try { if (g.property(k).enabled) { return 1; } } catch (e2) { }
+    }
+    return 0;
+}
+function v3ClipGroupEligible(body, inst) {
+    var c = inst.containingComp, i, l, tr, p, a, s, op;
+    if (!HAS_TRACK_MATTE_API) { return "requires AE 23.0+"; }
+    if (!c || !(c instanceof CompItem) || body.width !== c.width ||
+        body.height !== c.height) { return "size mismatch"; }
+    if (body.usedIn.length !== 1 || inst.source !== body || inst.parent || inst.locked ||
+        inst.collapseTransformation || inst.threeDLayer || inst.adjustmentLayer ||
+        inst.preserveTransparency || inst.timeRemapEnabled || inst.startTime !== 0 ||
+        inst.stretch !== 100 || inst.hasTrackMatte) { return "transformed or shared instance"; }
+    if (inst.property("ADBE Mask Parade").numProperties ||
+        inst.property("ADBE Effect Parade").numProperties) { return "instance masks/effects"; }
+    // Instance styles are NOT a blanket exception: v3FlattenOneClipGroup tries
+    // to migrate them onto the new base and rolls back the whole flatten on any
+    // opaque/animated style that cannot be cloned.
+    // Real-AEP A/B (2026-12-28, quanxian sample): flattening a clip group whose
+    // PS group opacity lives on the precomp INSTANCE raised the platform alpha
+    // from 208 (PS / native precomp) to 227 (shared matte). One matte's alpha
+    // does scale with opacity (P1/P2), but a group opacity multiplies the whole
+    // STACK after compositing; per-layer mattes re-accumulate alpha instead
+    // (0.6 -> 0.84 for two opaque layers). No group container => keep precomp.
+    if (Math.abs(inst.property("ADBE Transform Group").property(
+            "ADBE Opacity").value - 100) > 0.00001) {
+        return "instance opacity < 100% (group opacity)";
+    }
+    // Measured on AE 27 with the production flatten layout (opaque base,
+    // 100x100 clipped solid): dropping a SCREEN blend from the precomp
+    // instance changed 10000 px (max 184), while the same blend on the base
+    // or on a clipped layer is copied unchanged and matched native exactly.
+    if (inst.blendingMode !== BlendingMode.NORMAL) {
+        return "instance blend mode";
+    }
+    tr = inst.property("ADBE Transform Group");
+    p = tr.property("ADBE Position").value;
+    a = tr.property("ADBE Anchor Point").value;
+    s = tr.property("ADBE Scale").value;
+    if (Math.abs(p[0] - a[0]) > 0.00001 || Math.abs(p[1] - a[1]) > 0.00001 ||
+        Math.abs(s[0] - 100) > 0.00001 || Math.abs(s[1] - 100) > 0.00001 ||
+        Math.abs(tr.property("ADBE Rotate Z").value) > 0.00001) {
+        return "nonidentity placement";
+    }
+    for (i = 1; i <= c.numLayers; i++) {
+        l = c.layer(i);
+        if (l !== inst && (l.source === body || l.parent === inst)) { return "linked copies"; }
+        if (l.hasTrackMatte && l.trackMatteLayer === inst) { return "shared matte"; }
+    }
+    if (body.numLayers < 2) { return "empty clip group"; }
+    for (i = 1; i <= body.numLayers - 1; i++) {
+        l = body.layer(i);              // layers ABOVE the base
+        if (!l.preserveTransparency) { return "not a clipping stack"; }
+        if (l.hasTrackMatte || l.parent || l.threeDLayer || l.adjustmentLayer ||
+            l.property("ADBE Mask Parade").numProperties ||
+            l.property("ADBE Effect Parade").numProperties ||
+            v3ActiveStyles(l)) {
+            return "clipped layer owns matte/fx/styles";
+        }
+    }
+    l = body.layer(body.numLayers);     // base
+    if (!l.enabled) { return "base hidden"; }
+    if (l.hasTrackMatte || l.parent || l.threeDLayer || l.adjustmentLayer ||
+        l.preserveTransparency) { return "base is transformed or matted"; }
+    if (l.property("ADBE Mask Parade").numProperties) { return "base has masks"; }
+    if (l.property("ADBE Effect Parade").numProperties) { return "base has effects"; }
+    if (v3ActiveStyles(l)) { return "base has active layer styles"; }
+    if (Math.abs(l.property("ADBE Transform Group").property(
+            "ADBE Opacity").value - 100) > 0.00001) {
+        return "base opacity < 100% (group opacity)";
+    }
+    // Non-normal blends on the base or on a clipped layer are copied to the
+    // flat stack and keep their final colour; only the group blend on the
+    // instance is lost, and the check above rejects that case.
+    return "";
+}
+
+function v3FlattenOneClipGroup(body, inst) {
+    var c = inst.containingComp, n = body.numLayers, copies = [], i, inner, cp, io;
+    try {
+        for (i = 1; i <= n; i++) {     // top -> bottom: each copy lands above the
+                                       // instance and below the previous copies
+            inner = body.layer(i);
+            cp = v3CopyLayer(inner, c);
+            cp.moveBefore(inst);
+            copies.push(cp);
+            try { cp.name = inner.name; } catch (e1) { }
+            try { cp.enabled = inner.enabled; } catch (e2) { }
+            try { cp.label = inner.label; } catch (e3) { }
+            try { cp.shy = inner.shy; } catch (e4) { }
+            try { cp.blendingMode = inner.blendingMode; } catch (e5) { }
+            try { cp.preserveTransparency = false; } catch (e6) { }
+            try { cp.inPoint = inner.inPoint; cp.outPoint = inner.outPoint; } catch (e7) { }
+        }
+        var base = copies[copies.length - 1];
+        // Instance opacity is a GROUP opacity and cannot be represented by a
+        // shared matte (measured: 153 -> 214 -> 239 -> 249 for 0..3 clipped
+        // layers at 60%). v3ClipGroupEligible rejects it, so io is always 100;
+        // keep the readback as a fail-closed guard if that check is ever relaxed.
+        io = inst.property("ADBE Transform Group").property("ADBE Opacity").value;
+        if (Math.abs(io - 100) > 0.00001) {
+            throw new Error("instance group opacity cannot be flattened");
+        }
+        // AE renders Layer Styles AFTER track mattes, so styles imported on the
+        // precomp instance would be lost when the instance is deleted. Migrate
+        // them to the copied base; v3PlaceStyles throws on opaque/animated
+        // styles and the catch below removes every copy (fail-closed).
+        if (v3ActiveStyles(inst)) {
+            v3PlaceStyles(inst, base);
+        }
+        for (i = 0; i < copies.length - 1; i++) {
+            cp = copies[i];
+            cp.setTrackMatte(base, TrackMatteType.ALPHA);
+            if (!cp.hasTrackMatte || cp.trackMatteLayer !== base) {
+                throw new Error("clip matte readback failed");
+            }
+        }
+        // AE switches the matte source's eye off by default; a PS base layer is
+        // part of the picture, so restore its original visibility.
+        base.enabled = body.layer(n).enabled;
+        inst.remove();
+        if (!body.usedIn.length) { body.remove(); }
+    } catch (err) {
+        for (i = 0; i < copies.length; i++) {
+            try { copies[i].remove(); } catch (e8) { }
+        }
+        return String(err) + " at " + err.line;
+    }
+    return "";
+}
+
+function v3FlattenClipGroups(root, generatedFolder) {
+    var bodies = [], names = [], flat = 0, kept = 0, failed = 0;
+    var i, j, item, clip, reason, res, inst, nm;
+    if (!HAS_TRACK_MATTE_API) {
+        w("V3 CLIPMATTE skipped: requires AE 23.0+ (ae=" + String(P(app, "version", "NA")) + ")");
+        return {flat: 0, kept: 0, failed: 0};
+    }
+    for (i = 1; i <= app.project.numItems; i++) {
+        item = app.project.item(i);
+        if (!(item instanceof CompItem) || item === root || item.usedIn.length !== 1) { continue; }
+        // Enhancements build their own clipped comps (" ... clip", "... content")
+        // to isolate a reconstructed pattern from other groups. Flattening those
+        // would break that isolation; only Adobe-imported clip groups qualify.
+        if ((generatedFolder && item.parentFolder === generatedFolder) ||
+            item.name.indexOf(" \u00b7 \u526a\u8d34") >= 0 ||
+            item.name.indexOf(" \u00b7 \u5185\u5bb9") >= 0) { continue; }
+        clip = false;
+        for (j = 1; j <= item.numLayers; j++) {
+            try { if (item.layer(j).preserveTransparency) { clip = true; break; } } catch (e0) { }
+        }
+        if (clip) { bodies.push(item); names.push(item.name); }
+    }
+    for (i = 0; i < bodies.length; i++) {
+        item = bodies[i];
+        nm = names[i];
+        // v3FlattenOneClipGroup removes the body when it becomes unused. Any
+        // later use of that CompItem reference (even just .name for a log line)
+        // raises "Object is invalid" in ExtendScript. Cache the name up front,
+        // and skip bodies that a previous flatten already removed (nested
+        // clip-group precomps can vanish together with their parent).
+        try { if (!item.name) { continue; } } catch (eStale) { continue; }
+        try { inst = v3ClipGroupInstance(item); }
+        catch (eI) { kept++; w("V3 CLIPMATTE KEEP " + nm + " instance probe failed " + String(eI)); continue; }
+        if (!inst) { kept++; w("V3 CLIPMATTE KEEP " + nm + " unique instance not found"); continue; }
+        try { reason = v3ClipGroupEligible(item, inst); }
+        catch (e9) { reason = "probe failed " + String(e9); }
+        if (reason) { kept++; w("V3 CLIPMATTE KEEP " + nm + " " + reason); continue; }
+        res = v3FlattenOneClipGroup(item, inst);
+        if (res) { failed++; w("V3 CLIPMATTE FAIL " + nm + " " + res); }
+        else { flat++; w("V3 CLIPMATTE FLAT " + nm); }
+    }
+    w("V3 CLIPMATTE flat=" + flat + " kept=" + kept + " failed=" + failed);
+    return {flat: flat, kept: kept, failed: failed};
+}
+
 function v3Import(rows, aepOut) {
     if (!rows.length || rows[0][0] !== "V3") { throw new Error("expected a native plan"); }
     var psd = new File(cfg("PSD")), io = new ImportOptions(psd);
@@ -1368,6 +1592,9 @@ function v3Import(rows, aepOut) {
             try { v3Audit(root,rows[i]); } catch (auditError) { w("AUDIT unavailable "+rows[i][1]); }
         }
     }
+    // After all native enhancements: remove Adobe's clip-group precomps where
+    // a shared ALPHA track matte is provably equivalent (fail-closed otherwise).
+    v3FlattenClipGroups(root, folder);
     organizeGeneratedComps(root);
     psdLabelTree(root,w);
     root.openInViewer();
@@ -1386,6 +1613,81 @@ function checkDepth(stage) {
     var actual = app.project.bitsPerChannel;
     w("BPC " + stage + "=" + actual);
     if (actual !== 16) { throw new Error("BPC verification failed"); }
+}
+
+// Z rows: PS clipping stacks -> shared AE ALPHA track mattes (AE 23.0+).
+// Runs after pass 2 (L rows + own mattes) and pass 2b (G rows), so a layer that
+// already owns a track matte is reported instead of silently overwritten.
+function applyClipMattes(rows, LMAP, OWNM, LAYEREN) {
+    var bound = 0, restored = 0, failed = 0, skipped = 0, i, r, key, srcKey, consumer, source;
+    var OUTLINE = {}, oc, ol, oio, op;
+    for (i = 0; i < rows.length; i++) {
+        r = rows[i];
+        if (r[0] !== "Z" || r.length < 5) { continue; }
+        key = r[1] + ":" + r[2];
+        srcKey = r[1] + ":" + r[3];
+        consumer = LMAP[key];
+        if (r[4] === "E") {
+            // One hidden outline footage per masked base: alpha = base alpha x
+            // pixel mask. Reused by every clipped layer of that stack.
+            try {
+                if (!OUTLINE[srcKey]) {
+                    if (r.length < 6 || !consumer || !LMAP[srcKey]) {
+                        throw new Error("outline png or base layer missing");
+                    }
+                    oio = new ImportOptions(new File(dec(r[5])));
+                    oio.importAs = ImportAsType.FOOTAGE;
+                    oc = consumer.containingComp;
+                    ol = oc.layers.add(importMatteFootage(oio));
+                    try { ol.name = LMAP[srcKey].name + " \u00b7 \u8f6e\u5ed3"; } catch (eN) { }
+                    setProp(ol, "ADBE Position", [oc.width / 2.0, oc.height / 2.0]);
+                    // Match the base's opacity: AE scales a matte source's alpha
+                    // by its Transform Opacity (verified on AE 27 real renders).
+                    try {
+                        op = LMAP[srcKey].property("ADBE Transform Group").property("ADBE Opacity");
+                        if (op) { setProp(ol, "ADBE Opacity", op.value); }
+                    } catch (eO) { }
+                    ol.enabled = false;
+                    OUTLINE[srcKey] = ol;
+                }
+                source = OUTLINE[srcKey];
+            } catch (eE) {
+                failed++; w("WARN clip matte outline " + key + " " + String(eE)); continue;
+            }
+        } else {
+            source = (r[4] === "M") ? OWNM[srcKey] : LMAP[srcKey];
+        }
+        if (!consumer || !source) {
+            failed++; w("WARN clip matte missing layer " + key + " -> " + srcKey); continue;
+        }
+        if (!HAS_TRACK_MATTE_API || typeof consumer.setTrackMatte !== "function") {
+            failed++;
+            w("ERROR clip matte requires AE 23.0+ setTrackMatte (ae=" +
+              String(P(app, "version", "NA")) + ")");
+            continue;
+        }
+        if (consumer.hasTrackMatte || consumer === source) {
+            skipped++; w("WARN clip matte conflict " + key); continue;
+        }
+        try {
+            consumer.setTrackMatte(source, TrackMatteType.ALPHA);
+            if (!consumer.hasTrackMatte || consumer.trackMatteLayer !== source) {
+                failed++; w("WARN clip matte readback failed " + key); continue;
+            }
+            bound++;
+            // AE switches the matte source's eye off by default. A Photoshop base
+            // layer is usually part of the picture: restore its original state.
+            if (r[4] === "L" && LAYEREN[srcKey] === true && source.enabled !== true) {
+                source.enabled = true;
+                restored++;
+            }
+        } catch (eZ) {
+            failed++; w("WARN clip matte " + key + " " + String(eZ));
+        }
+    }
+    w("CLIP_MATTES bound=" + bound + " restored=" + restored +
+      " failed=" + failed + " skipped=" + skipped);
+    return {bound: bound, restored: restored, failed: failed, skipped: skipped};
 }
 
 function MAIN() {
@@ -1429,7 +1731,7 @@ function MAIN() {
         var nLayer = 0, nPrecomp = 0, nFootage = 0, nPlaceholder = 0,
             nUnmappedBlend = 0, nPosFail = 0, nOpacityFail = 0,
             nMatteOK = 0, nMatteFail = 0, nAdjust = 0, nPT = 0, nXF = 0;
-        var LMAP = {}, OWNM = {}, ROWCOL = {}, COMPKEYS = {};
+        var LMAP = {}, OWNM = {}, ROWCOL = {}, COMPKEYS = {}, LAYEREN = {};
         for (i = rows.length - 1; i >= 0; i--) {
             r = rows[i];
             // W2-2: accept both the 11-field W2-1 L row and the 12-field
@@ -1490,6 +1792,7 @@ function MAIN() {
                 try { layer.collapseTransformation = true; } catch (e9) { }
             }
             LMAP[r[1] + ":" + r[2]] = layer;
+            LAYEREN[r[1] + ":" + r[2]] = (r[9] === "1");
             ROWCOL[r[1] + ":" + r[2]] = (r.length >= 16 && r[15] === "1");
             if (!COMPKEYS[r[1]]) { COMPKEYS[r[1]] = []; }
             COMPKEYS[r[1]].push(r[1] + ":" + r[2]);
@@ -1607,6 +1910,9 @@ function MAIN() {
         }
         w("GROUP_MASKS comps=" + String(nGComp) + " layers=" + String(nG) + " track=" + String(nGTrack) + " setmatte=" +
           String(nGSet) + " fail=" + String(nGFail));
+
+        // Pass 2c: PS clipping stacks -> shared ALPHA track mattes (Z rows).
+        applyClipMattes(rows, LMAP, OWNM, LAYEREN);
 
         // W3 pass 3: adjustment effects.
         var nA = 0, nAFail = 0;

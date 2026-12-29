@@ -255,19 +255,26 @@ def _tile(layer):
                      *(v * scale for v in p["rectangles"][0][:4])])
 
 
-def _clipped_patterns(nodes, doc, names):
+def _clipped_patterns(nodes, doc, ids):
+    # Names are only labels: several PSD layers may share one (copies outside
+    # the clipping group). The layer id is the identity, and the trailing
+    # address lets the builder find the host group without searching by name.
     for base in nodes:
-        if base.kind != "group" or len(base.clip_layers) != 1 or names[base.name] != 1:
+        if base.kind != "group" or len(base.clip_layers) != 1 or ids[base.layer_id] != 1:
             continue
         top = base.clip_layers[0]
         if (top.kind != "shape" or not top.visible or top.mask or top.opacity != 255 or
-                top.fill_opacity != 255 or top.blend_mode.name != "NORMAL" or names[top.name] != 1):
+                top.fill_opacity != 255 or top.blend_mode.name != "NORMAL" or ids[top.layer_id] != 1):
             continue
         tile = _tile(top)
         shape = describe_shape(top, *doc["canvas"])
         if tile and shape["supported"] and shape["fill"]:
+            try:
+                address = _address(base)
+            except (ValueError, AttributeError):
+                continue
             yield ["T", top.layer_id, _field(top.name), "shape", _field(base.name), "",
-                   *_shape_fields(shape), tile]
+                   *_shape_fields(shape), tile, *address]
 
 
 def _pass_through_mask(group, canvas, out):
@@ -408,7 +415,7 @@ def prepare(psd, out):
     report = {"source": str(psd), "candidates": [], "retained": []}
     if source.depth == 16:
         report.update(source_depth=16, requested_bpc=16, precision_mode="native_with_8bit_mattes")
-    tiles = {r[1]: r for r in _clipped_patterns(nodes, doc, names)}
+    tiles = {r[1]: r for r in _clipped_patterns(nodes, doc, ids)}
     groups = {id(clip): group for group in nodes if group.kind == "group"
               for clip in group.clip_layers if clip.kind in ("huesaturation", "brightnesscontrast")}
     for node in nodes:

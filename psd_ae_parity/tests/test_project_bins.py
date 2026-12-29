@@ -106,7 +106,7 @@ class ProjectBins(unittest.TestCase):
         importer = (ROOT / "ae_panel/jsx/import_aep.jsx").read_text(encoding="ascii")
         self.assertIn("organizeGeneratedComps(root);", build)
         self.assertIn('organizeGeneratedComps(comps["1"]);', build)
-        self.assertEqual(build.count("importMatteFootage("), 4)
+        self.assertEqual(build.count("importMatteFootage("), 5)  # + Z/E outline footage
         funcs = build[build.index("var MATTE_BIN"):build.index("function v3PixelMatte")]
         run = subprocess.run(["node", "-"], input=funcs + importer + MODEL,
                              capture_output=True, encoding="utf8", timeout=20)

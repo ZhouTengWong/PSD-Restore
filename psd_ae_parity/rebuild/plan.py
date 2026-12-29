@@ -42,6 +42,17 @@ quote(s, safe="/:") = JSX decodeURI)::
         skipped; their own comp inherits the masks. All G rows of one png reuse ONE
         footage item inside ONE mask comp (the single place to edit / move the mask:
         Set Matte ignores the referenced layer's transform, the mask comp does not).
+  Z|<comp_id>|<consumer_idx>|<source_idx>|<source_kind>[|<outline_png>]
+        PS clipping stack -> AE 23.0+ shared ALPHA track matte. Every clipped layer
+        (consumer) is bound to ONE base layer (source) with setTrackMatte(source,
+        TrackMatteType.ALPHA); source_kind = L (base layer), M (legacy mask-only
+        footage, only when the effective outline cannot be built) or E (a separate
+        outline footage whose alpha = base layer alpha x pixel mask, carried in the
+        optional sixth field). E is the correct clipping outline: AE ignores a
+        matte source's own track matte, and the mask alone is wider than the base.
+        Indices refer to the L rows of the same comp. No precomp, no copied layer and
+        no parent is created; the source keeps its original visibility. The JSX
+        restores the source eye if AE switched it off when making it a matte.
   R|<reference_png>
 """
 from __future__ import annotations
@@ -355,6 +366,26 @@ def _matte_png(mask_png: str, out_png: str) -> str:
     return out_png
 
 
+def _effective_outline_png(base_png: str, mask_png: str, out_png: str) -> str:
+    """The REAL Photoshop clipping outline: base layer alpha x pixel mask.
+
+    A PS base layer renders as ``own pixels (unmasked) x layer mask``; the old
+    ``M`` kind pointed the clipped layers at the mask-only footage, which is
+    wider than the effective outline whenever the base is not fully opaque.
+    AE 27 renders (independent verification, 2026-12-28): mask-only outline
+    32000 alpha>0 px vs effective outline 14047 px, 29341 px differed >8.
+    Chained mattes do not fix it: AE ignores the matte source's own matte.
+    """
+    base = np.asarray(Image.open(base_png).convert("RGBA"))[..., 3].astype(np.uint16)
+    mask = np.asarray(Image.open(mask_png).convert("L"), dtype=np.uint16)
+    if base.shape != mask.shape:
+        raise ValueError("base and mask canvas sizes differ")
+    a = (base * mask // 255).astype(np.uint8)
+    white = np.full_like(a, 255)
+    Image.fromarray(np.dstack([white, white, white, a]), "RGBA").save(out_png)
+    return out_png
+
+
 def _sha(path: str) -> str:
     with open(path, "rb") as fh:
         return hashlib.sha256(fh.read()).hexdigest()
@@ -534,11 +565,20 @@ class _Planner:
         self.smart_cache: Dict[str, Tuple[int, Tuple[int, int]]] = {}
         self.counts = {"styles_main": 0, "styles_copy": 0, "fx_copies": 0,
                        "mattes": 0, "adjustments": 0, "clip_comps": 0,
+                       "clip_matte_stacks": 0, "clip_matte_links": 0,
+                       "clip_matte_fallbacks": 0,
                        "mask_wrappers": 0, "smart_comps": 0, "smart_instances": 0,
                        "smart_filters": 0, "pt_isolate": 0, "pt_collapse": 0,
                        "pt_distribute": 0, "group_mask_layers": 0}
         self.instances: List[Dict[str, Any]] = []
         self.layer_map: List[Dict[str, Any]] = []
+        # Default strategy: PS clipping stacks become shared AE Alpha track mattes
+        # (AE 23.0+ setTrackMatte), not extra clip-group precomps. Set False only
+        # for A/B regression; no user-facing mode is exposed.
+        self.clip_mattes = True
+        # (comp, consumer provisional index, base provisional index, source kind)
+        self.clip_bindings: List[Tuple[int, int, int, str, str]] = []
+        self.clip_decisions: List[Dict[str, Any]] = []
 
     def new_comp(self, name: str, w: int, h: int, parent: int, depth: int) -> int:
         cid = len(self.comps) + 1
@@ -587,13 +627,134 @@ class _Planner:
             self.emit(nodes[i], clipped, comp, depth)
             i = j
 
+    # --------------------------------------------------------- clipping mattes
+    def _clip_matte_reason(self, node: Dict[str, Any], clipped: List[Dict[str, Any]],
+                           comp: int) -> Optional[str]:
+        """Why a clipping stack must stay in the legacy isolated precomp, or None.
+
+        AE 23.0+ lets any layer be a matte source for any number of layers, but a
+        layer only takes ONE track matte, layer styles are calculated AFTER track
+        mattes (Adobe official), and a matte source that is itself matted is a
+        matte chain (ignored by AE). These are the strongest known counterexamples
+        to flattening; each gets an explicit, recorded conversion exception.
+        """
+        if not node.get("effective_visible", True):
+            return "base hidden"
+        # Real-host A/B validation: a 60% PS base opacity made
+        # the platform region's alpha go from 208 (PS / isolated precomp) to 227
+        # (shared Alpha track matte), with 4065 new >24 pixels INSIDE the platform.
+        # A matte source's own opacity does scale its alpha (P1/P2), but PS group
+        # opacity multiplies the whole stack AFTER compositing; N clipped layers
+        # re-accumulate alpha (0.6 -> 0.84 for two opaque layers). Without a
+        # group container the flattened stack is measurably too opaque, so a
+        # semi-transparent base stays in the legacy precomp.
+        # A non-normal base blend is still safe: AE 27 SCREEN vs NORMAL on the
+        # matte source produced a 0-pixel alpha diff.
+        # plan.py stores opacity on a 0..255 scale (L row field 7).
+        if node.get("opacity", 255) < 255 or node.get("fill_opacity", 255) < 255:
+            return "base opacity < 100% (group opacity)"
+        if node.get("clipping"):
+            return "nested clipping stack (matte source is itself matted)"
+        if node.get("is_group"):
+            return "base is a group"
+        if node.get("adjustment") is not None:
+            return "base is an adjustment"
+        if comp in self.comp_masks:
+            return "comp has distributed group masks"
+        effects = node.get("effects") or []
+        if (self.styles and effects and (node.get("effects_meta") or {}).get(
+                "master_switch") is not False):
+            return "base layer styles (AE renders styles after mattes)"
+        if not self._emit_ref_ok(node):
+            return "base has no pixels"
+        for c in clipped:
+            m = c.get("mask") or {}
+            if m.get("has_pixel_mask") and not m.get("disabled"):
+                return "clipped %s already has a track matte" % c.get("id")
+            if c.get("is_group"):
+                return "clipped %s is a group" % c.get("id")
+            if c.get("adjustment") is not None:
+                return "clipped %s is an adjustment" % c.get("id")
+            ce = c.get("effects") or []
+            if (self.styles and ce and (c.get("effects_meta") or {}).get(
+                    "master_switch") is not False):
+                return "clipped %s layer styles" % c.get("id")
+            if not self._emit_ref_ok(c):
+                return "clipped %s has no pixels" % c.get("id")
+        return None
+
+    def _emit_ref_ok(self, node: Dict[str, Any]) -> bool:
+        """True when emit_layer would actually produce a layer for this node."""
+        if node.get("is_group") or node.get("adjustment") is not None:
+            return True
+        so = node.get("smartobject")
+        if so and self._asset(so.get("file")):
+            return True
+        return bool(self._asset((node.get("pixels") or {}).get("file")))
+
+    def _emit_clip_mattes(self, node: Dict[str, Any], clipped: List[Dict[str, Any]],
+                          comp: int, depth: int) -> None:
+        """Emit base + clipped layers next to each other and link every clipped
+        layer to the SAME base layer with a Z row (shared ALPHA matte)."""
+        base_ref = self.emit(node, [], comp, depth)
+        if base_ref is None:
+            self.notes.append("clipping %s: base emitted no layer; stack dropped"
+                              % node["name"])
+            self.counts["clip_matte_fallbacks"] += 1
+            return
+        base_row = self.rows[base_ref[0]][base_ref[1] - 1]
+        # A masked base already owns a MATTE layer (mask-only footage). Binding
+        # the clipped layers to the base would be a matte chain AE ignores, and
+        # binding to that mask footage would clip by the mask alone (too wide).
+        # E points at a separate outline footage = base alpha x mask.
+        kind, outline = "L", ""
+        if base_row[11]:
+            m = node.get("mask") or {}
+            mask_src = self._asset(m.get("file"))
+            base_png = self._asset((node.get("pixels") or {}).get("file"))
+            if mask_src and base_png:
+                try:
+                    outline = _effective_outline_png(
+                        base_png, mask_src,
+                        os.path.join(self.png, "outline_%d.png" % node["id"]))
+                except (OSError, ValueError):
+                    outline = ""
+            kind = "E" if outline else "M"
+            if not outline:
+                self.notes.append("clipping %s: effective outline unavailable; "
+                                  "mask-only outline kept" % node["name"])
+        for c in clipped:
+            ref = self.emit(c, [], comp, depth, force_no_pt=True)
+            if ref is None:
+                self.notes.append("clipping %s: layer %s emitted no layer; link skipped"
+                                  % (node["name"], c.get("name")))
+                continue
+            self.clip_bindings.append((comp, ref[1], base_ref[1], kind, outline))
+            self.counts["clip_matte_links"] += 1
+        self.counts["clip_matte_stacks"] += 1
+        self.clip_decisions.append({"id": node["id"], "name": node["name"],
+                                   "mode": "matte", "links": len(clipped),
+                                   "source": kind, "reason": "shared alpha track matte"})
+
     def emit(self, node: Dict[str, Any], clipped: List[Dict[str, Any]],
-             comp: int, depth: int) -> None:
+             comp: int, depth: int,
+             force_no_pt: bool = False) -> Optional[Tuple[int, int]]:
         effects = node.get("effects") or []
         if (node.get("effects_meta") or {}).get("master_switch") is False or not self.styles:
             effects = []
         m = node.get("mask") or {}
         has_mask = bool(m.get("has_pixel_mask")) and not m.get("disabled")
+        if clipped and self.clip_mattes:
+            reason = self._clip_matte_reason(node, clipped, comp)
+            if reason is None:
+                self._emit_clip_mattes(node, clipped, comp, depth)
+                return None
+            self.counts["clip_matte_fallbacks"] += 1
+            self.clip_decisions.append({"id": node["id"], "name": node["name"],
+                                       "mode": "isolate", "links": len(clipped),
+                                       "reason": reason})
+            self.notes.append("clipping %s: isolated precomp kept (%s)"
+                              % (node["name"], reason))
         if clipped or (has_mask and effects):
             # wrapper precomp: carries the base's opacity/blend/visibility + its styles,
             # so the styles see the clipping-group / masked result exactly like PS.
@@ -611,17 +772,19 @@ class _Planner:
                                enabled=node["effective_visible"], src=wid, kind="precomp",
                                pt=bool(node.get("clipping")), psd_id=node["id"])
             self.emit_styles(ref, node, effects)
-            return
-        ref = self.emit_layer(node, comp, depth)
+            return ref
+        ref = self.emit_layer(node, comp, depth, force_no_pt=force_no_pt)
         if ref is not None:
             self.emit_styles(ref, node, effects)
+        return ref
 
     def emit_layer(self, node: Dict[str, Any], comp: int, depth: int,
-                   inner: bool = False) -> Optional[Tuple[int, int]]:
+                   inner: bool = False,
+                   force_no_pt: bool = False) -> Optional[Tuple[int, int]]:
         op = 255 if inner else node["opacity"]
         blend = "BlendMode.NORMAL" if inner else layer_blend_token(node["blend_mode"])
         enabled = True if inner else node["effective_visible"]
-        pt = bool(node.get("clipping")) and not inner
+        pt = bool(node.get("clipping")) and not inner and not force_no_pt
         matte = ""
         m = node.get("mask") or {}
         if m.get("has_pixel_mask") and not m.get("disabled"):
@@ -887,6 +1050,12 @@ class _Planner:
             for k, (gname, gpng) in enumerate(self.comp_masks[cid]):
                 lines.append("|".join(["G", str(cid), str(k), _q(gname),
                                        _q(gpng.replace("\\", "/"))]))
+        for cid, consumer, source, kind, outline in self.clip_bindings:
+            row = ["Z", str(cid), str(index_map[(cid, consumer)]),
+                   str(index_map[(cid, source)]), kind]
+            if kind == "E":
+                row.append(_q(outline.replace("\\", "/")))
+            lines.append("|".join(row))
         for item in self.extra:
             kind, (cid, prov) = item[0], item[1]
             idx = str(index_map[(cid, prov)])
@@ -922,7 +1091,8 @@ def make_plan(scene_path: str, out_dir: str, *, style_impl: str = "layer_style",
               passthrough: str = "auto",
               filter_order: str = "stored_first",
               passthrough_overrides: Optional[Dict[int, str]] = None,
-              pt_style_blends: bool = False) -> Dict[str, Any]:
+              pt_style_blends: bool = False,
+              clip_mattes: bool = True) -> Dict[str, Any]:
     """Write out_dir/build_plan.txt (+ png/ assets) from a scene.json; return stats.
 
     passthrough (PS pass-through groups):
@@ -944,6 +1114,12 @@ def make_plan(scene_path: str, out_dir: str, *, style_impl: str = "layer_style",
     pt_style_blends: also treat non-normal layer-style blend modes as needing the
     backdrop (off by default, see report_W4.md).
     filter_order: smart-filter stacking ("stored_first" = filterFXList[0] applied first).
+    clip_mattes: default True. Ordinary PS clipping stacks stay in the original comp
+        and become shared AE ALPHA track mattes (Z rows, AE 23.0+ setTrackMatte)
+        instead of an extra " · clip group" precomp + Preserve Underlying Transparency.
+        Stacks whose fidelity cannot be guaranteed keep the isolated precomp and are
+        reported in notes / clip_decisions. False is an internal A/B switch only; no
+        user-facing mode is exposed.
     """
     if style_impl not in ("layer_style", "effects"):
         raise ValueError("style_impl must be 'layer_style' or 'effects'")
@@ -964,6 +1140,7 @@ def make_plan(scene_path: str, out_dir: str, *, style_impl: str = "layer_style",
             raise ValueError("override %s: bad mode %r" % (k, v))
         pl.pt_overrides[int(k)] = v
     pl.pt_style_blends = bool(pt_style_blends)
+    pl.clip_mattes = bool(clip_mattes)
     if filter_order not in ("stored_first", "stored_last"):
         raise ValueError("filter_order must be 'stored_first' or 'stored_last'")
     pl.filter_order = filter_order
@@ -981,7 +1158,8 @@ def make_plan(scene_path: str, out_dir: str, *, style_impl: str = "layer_style",
              "layers": sum(len(r) for r in pl.rows.values()), "counts": pl.counts,
              "style_impl": style_impl, "instance_order": instance_order,
              "instances": pl.instances, "layer_map": pl.layer_map, "notes": pl.notes,
-             "passthrough": passthrough, "passthrough_decisions": pl.decisions}
+             "passthrough": passthrough, "passthrough_decisions": pl.decisions,
+             "clip_mattes": pl.clip_mattes, "clip_decisions": pl.clip_decisions}
     with open(os.path.join(out_dir, "plan_stats.json"), "w", encoding="utf-8") as fh:
         json.dump(stats, fh, ensure_ascii=False, indent=1)
     return stats

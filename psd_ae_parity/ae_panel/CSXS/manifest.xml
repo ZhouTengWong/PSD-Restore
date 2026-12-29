@@ -4,7 +4,8 @@
     <Extension Id="com.psdparity.panel.ui" Version="1.0.0"/>
   </ExtensionList>
   <ExecutionEnvironment>
-    <HostList><Host Name="AEFT" Version="[17.0,99.9]"/></HostList>
+    <!-- Shared ALPHA track mattes use AVLayer.setTrackMatte (added in AE 23.0). -->
+    <HostList><Host Name="AEFT" Version="[23.0,99.9]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
     <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="9.0"/></RequiredRuntimeList>
   </ExecutionEnvironment>

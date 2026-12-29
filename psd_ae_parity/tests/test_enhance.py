@@ -297,6 +297,27 @@ class NativePlanTests(unittest.TestCase):
         tile[4, 4, 3] = .5
         self.assertIsNone(_rectangles(tile))
 
+    def test_clipped_pattern_survives_duplicate_layer_names(self):
+        # A clipped layer can share its name with a copy outside the group;
+        # its layer id, not its name, decides whether the pattern is rebuilt.
+        base = layer("group", "组 4328", 10)
+        top = layer("shape", "空白圖片副本 2", 11)
+        top.clipping = True
+        base.clip_layers = [top]
+        twin = layer("shape", "空白圖片副本 2", 12)
+        shape = {"supported": True, "fill": {"color": [.5, .5, .5], "opacity": 100}}
+        with (patch.object(enhance, "_tile", return_value="4.8,20,937,-12,69,0.8,0.8,3.2,3.2"),
+              patch.object(enhance, "describe_shape", return_value=shape),
+              patch.object(enhance, "_shape_fields", return_value=list("123456")),
+              patch.object(enhance, "_address", return_value=["0,1,base"])):
+            self.plan(base, top, twin)
+        rows = (self.out / "native_plan.txt").read_text("ascii").splitlines()
+        tiles = [r.split("|") for r in rows if r.startswith("T|")]
+        self.assertEqual(len(tiles), 1)
+        self.assertEqual(tiles[0][1], "11")
+        self.assertEqual(tiles[0][12], "4.8,20,937,-12,69,0.8,0.8,3.2,3.2")
+        self.assertEqual(tiles[0][13:], ["0,1,base"])
+
     def test_clipped_group_correction_is_editable_and_scoped(self):
         group = layer("group", "文字", 1)
         hue = layer("huesaturation", "色相/饱和度", 2)
